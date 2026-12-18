@@ -21,4 +21,4 @@ Progetto Supabase «trio» (`bghnsvjloiplduppphxx`):
 
 Il codice delle due funzioni è in `supabase/functions/`. La chiave del webhook Stripe sta nei segreti del progetto (`STRIPE_WEBHOOK_SECRET`), non in questo repository.
 
-I pacchetti di crediti sono quattro Payment Link di Stripe (venditore MLK srls). Dopo il pagamento Stripe deve riportare il giocatore all'indirizzo del gioco con `?session_id=…`: finché i link non puntano a questo indirizzo, in `game.js` gli acquisti restano spenti (`PAY.open`).
+I pacchetti di crediti sono quattro Payment Link di Stripe (venditore MLK srls). Dopo il pagamento Stripe riporta il giocatore all'indirizzo del gioco con `?session_id=…`. Se l'indirizzo del gioco cambia, vanno aggiornati i quattro link; nel frattempo gli acquisti si spengono da `PAY.open` in `game.js`.

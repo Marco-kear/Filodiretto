@@ -1754,8 +1754,8 @@ const CREDIT_PACKS = [ // [credits, price, tag, Stripe Payment Link]
   [600000, '4,99 €', '', 'https://buy.stripe.com/28EdRaa7HeZacvF3oj3wQ0l'],
   [1500000, '9,99 €', 'Più scelto', 'https://buy.stripe.com/8x2aEY5RrdV6eDNbUP3wQ0m'],
   [4000000, '19,99 €', 'Conveniente', 'https://buy.stripe.com/3cI28sfs18AMcvF3oj3wQ0n']];
-// open: gli acquisti partono solo quando i link Stripe riportano il giocatore a PAY.home (altrimenti i crediti pagati non arriverebbero)
-const PAY = { open: false, home: 'https://marco-kear.github.io/Filodiretto/', claim: 'https://bghnsvjloiplduppphxx.supabase.co/functions/v1/filoguidato-credits/claim', KEY: 'filoguidato.pay.v1' };
+// open: interruttore degli acquisti. I link Stripe devono riportare il giocatore a PAY.home, altrimenti i crediti pagati non arrivano
+const PAY = { open: true, home: 'https://marco-kear.github.io/Filodiretto/', claim: 'https://bghnsvjloiplduppphxx.supabase.co/functions/v1/filoguidato-credits/claim', KEY: 'filoguidato.pay.v1' };
 // purchases are credited only where Stripe sends the buyer back (the public GitHub Pages copy), because credits live in this browser's storage
 PAY.here = /(^|\.)marco-kear\.github\.io$/.test(location.hostname) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 function payState() { let st = null; try { st = JSON.parse(localStorage.getItem(PAY.KEY) || 'null'); } catch (e) { /* bad json */ } st = st && typeof st === 'object' ? st : {}; if (!st.player) st.player = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); st.pending = Array.isArray(st.pending) ? st.pending : []; st.done = Array.isArray(st.done) ? st.done : []; return st; }
