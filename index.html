@@ -49,6 +49,7 @@ button:focus-visible{outline:2px solid var(--sand);outline-offset:3px}
 <div id="mapui" hidden><svg id="mapsvg"></svg><div id="mapinfo"></div></div>
 <div id="scope" hidden><div class="mask"></div><svg id="ret"></svg><div id="rng"></div><div id="deg" hidden>GRADI (°)<b id="degv">0.0°</b></div></div>
 <div id="bino" hidden><svg id="binosvg"></svg></div>
+<div id="cine" hidden><i class="cb t"></i><i class="cb b"></i><b id="cinel"></b><i id="cinep"></i><button id="cinex">Salta ›</button></div>
 <div id="flash"></div>
 <div id="tint"></div>
 <svg id="hit" viewBox="-23 -23 46 46"><g stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M-16-16l8 8M16-16l-8 8M-16 16l8-8M16 16l-8-8"/></g></svg>
@@ -191,7 +192,18 @@ button:focus-visible{outline:2px solid var(--sand);outline-offset:3px}
 #obj .ob{display:inline-block;margin-right:8px;white-space:nowrap}#obj .ob.ok{color:#a8e07a}
 .mcard .best{font:600 14px/1 "Barlow Condensed",sans-serif;color:var(--sand);white-space:nowrap}
 .qrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;color:#cfc6ab;font-size:14px}
-#qual,#bld{display:flex;gap:6px}
+#qual,#bld,#cin{display:flex;gap:6px}
+.qrow span small{display:block;font-size:11px;line-height:1.25;color:#a79f86;margin-top:2px}
+#cine{position:fixed;inset:0;pointer-events:none;z-index:6}
+#cine .cb{position:absolute;left:0;right:0;height:10vh;background:#000;transition:transform .4s ease}
+#cine .cb.t{top:0;transform:translateY(-100%)}#cine .cb.b{bottom:0;transform:translateY(100%)}
+#cine.in .cb{transform:none}
+#cinel{position:absolute;left:16px;right:120px;bottom:calc(10vh + 12px);font:600 13px/1.2 "Barlow Condensed",sans-serif;letter-spacing:.14em;color:rgba(240,232,210,.88);text-transform:uppercase;text-shadow:0 1px 3px #000}
+#cinex{position:absolute;right:12px;bottom:calc(10vh + 6px);pointer-events:auto;min-height:44px;padding:0 16px;border-radius:10px;background:rgba(20,22,16,.62);border:1px solid rgba(228,211,168,.32);color:#e8dfc4;font:600 15px/1 "Barlow Condensed",sans-serif}
+#cinep{position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;border:1.5px solid rgba(255,86,66,.92);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.45);display:none}
+#cinep::after{content:"";position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;background:rgba(255,86,66,.95);border-radius:50%}
+body.cine #hud,body.cine #scope,body.cine #dmgdir,body.cine #mapui{visibility:hidden}
+body.cine #toasts{visibility:visible}
 .qb{min-width:64px;min-height:40px;padding:0 12px;border-radius:10px;background:rgba(61,67,34,.85);border:1px solid rgba(228,211,168,.22);font:600 15px/1 "Barlow Condensed",sans-serif}
 .qb.on{background:var(--sand);color:#20220f}
 .hint{margin:16px 0 0;color:#a9a28c;font-size:13px;line-height:1.5}
@@ -231,6 +243,7 @@ button:focus-visible{outline:2px solid var(--sand);outline-offset:3px}
     <div class="mlist" id="mlist"></div>
     <div class="qrow"><span>Qualità grafica</span><div id="qual"></div></div>
     <div class="qrow"><span>Sangue</span><div id="bld"></div></div>
+    <div class="qrow"><span>Riprese cinematografiche<small>ogni colpo singolo è filmato dalla partenza all’impatto</small></span><div id="cin"></div></div>
     <p class="hint">Trascina per mirare · OTTICA per lo zoom · FUOCO per lanciare.<br>Da tastiera: mouse per mirare, tasto destro o Z per l’ottica, spazio per sparare.</p>
   </div>
 </div>

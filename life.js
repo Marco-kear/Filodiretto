@@ -739,8 +739,8 @@ export function tracer(a, b, col = null, speed = 900) {
   ensureFx(); const T = TRACERS.find((t) => t.life <= 0) || TRACERS[0];
   T.a.copy(a); T.b.copy(b); T.v.copy(b).sub(a); const L = T.v.length(); T.v.multiplyScalar(speed / L); T.p.copy(a); T.life = L / speed; T.col = col || [4, 2.0, 0.6];
 }
-export function muzzle(p, s = 1) {
-  ensureFx(); const U = flashMesh.userData, i = U.n++ % 32; U.t[i] = 0.06;
+export function muzzle(p, s = 1, life = 0.06) { // life: seconds of game time — a filmed shot runs in slow motion and passes a much shorter one, or the flash would hang in the air
+  ensureFx(); const U = flashMesh.userData, i = U.n++ % 32; U.t[i] = life;
   _q.copy(camera.quaternion); _q2.setFromAxisAngle(new V3(0, 0, 1), rr(0, 6.28)); _q.multiply(_q2);
   const d = camera.position.distanceTo(p), sz = Math.max(0.6, d * 0.0035) * s; _m.compose(p, _q, _s.set(sz, sz, sz)); flashMesh.setMatrixAt(i, _m); flashMesh.instanceMatrix.needsUpdate = true;
 }

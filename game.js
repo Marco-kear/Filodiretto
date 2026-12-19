@@ -394,7 +394,7 @@ function hitTest(p) {
 }
 const _rp = new V3();
 function rangeFind(maxD) {
-  camera.getWorldDirection(_A); const O = camera.position;
+  const sg = sight(); _A.copy(sg.dir); const O = sg.pos;
   let t = 3, prev = 0;
   while (t < maxD) {
     _rp.copy(O).addScaledVector(_A, t);
@@ -1088,9 +1088,10 @@ function gunFire(wp) {
   let life = null, tt = t; { const v = wp.speed, a = _ga.copy(o), b = _gb;
     for (let s = 0; s < t && !life; s += 0.12) { const e = Math.min(t, s + 0.12); b.set(o.x + _bd.x * v * e, o.y + _bd.y * v * e - 4.905 * e * e, o.z + _bd.z * v * e); const h = LIFE_M.hitSegment(a, b); if (h) { life = h; end.lerpVectors(a, b, h.t); tt = s + (e - s) * h.t; } a.copy(b); } }
   window.__lastShot = { o: o.clone(), end: end.clone(), hit: hit && hit.k, life: life && life.k, d: _bd.clone() };
-  const mz = muzzleWorld(new V3());
-  if (!wp.auto || wp.tracer || (S.tube++ % 3) === 0) LIFE_M.tracer(S.zoom ? o.clone().addScaledVector(_bd, 6) : mz, end, wp.inc ? [7, 2.2, 0.4] : wp.auto ? [5, 2.3, 0.7] : [1.5, 1.5, 1.6], wp.speed);
-  if (!S.zoom) LIFE_M.muzzle(mz, wp.auto ? 0.7 : 1);
+  const cin = cineOK(wp) && (hit || life) && tt > 0.1, mz = cin ? vmMuzzle(new V3()) : muzzleWorld(new V3()); /* filmed: the bullet itself is shown, from the muzzle, instead of its streak */
+  if (!cin && (!wp.auto || wp.tracer || (S.tube++ % 3) === 0)) LIFE_M.tracer(S.zoom ? o.clone().addScaledVector(_bd, 6) : mz, end, wp.inc ? [7, 2.2, 0.4] : wp.auto ? [5, 2.3, 0.7] : [1.5, 1.5, 1.6], wp.speed);
+  if (!S.zoom || cin) LIFE_M.muzzle(mz, cin ? 0.35 : wp.auto ? 0.7 : 1, cin ? 0.0004 : 0.06);
+  if (cin) cineStart(cineBullet(o, _bd, wp.speed, tt, mz), { wp, launch: true, from: mz, dir: _bd, prop: 'bullet', D: 1.7, R: wp.burst ? 3 : 0.8, lt: 1.5, tsL0: 0.001, tsL: 0.03, tsF: clamp(tt / 5, 0.1, 0.6), hold: 2.2, fov: 44, fovL: 40 });
   const dir = _bd.clone();
   if (hit || life) QUEUE.push({ t: tt, fn: () => bulletImpact(end, hit, life, wp, dir) }); /* a round that reaches nothing is spent: it does not go off in the sky */
   S.shake = Math.max(S.shake, wp.auto ? 0.06 : 0.25); if (S.vm) { S.vm.g.position.z += wp.auto ? 0.03 : 0.08; S.vmShot = S.time; }
@@ -1159,7 +1160,7 @@ class Grenade {
 // enemy riflemen shoot back
 function onEnemyFire(P, mz, d) {
   sfxCrack(d);
-  if (S.free || S.mode !== 'play' || S.paused) return;
+  if (S.free || S.mode !== 'play' || S.paused || CINE.on) return; /* nobody is hit while the film runs: the player cannot answer */
   // easier than before: lower odds per shot, a crowd of shooters does not add up linearly, and at most one hit every 1.5 s
   if ((S.shotT || 0) > S.time - 1) {} else { S.shotT = S.time; S.shooters = LIFE.enemies.filter((e) => e.alert && e.st !== 4 && e.st !== 3 && e.st !== 6).length; }
   const crowd = Math.min(1, Math.sqrt(6 / Math.max(1, S.shooters || 1)));
@@ -1272,7 +1273,7 @@ class TowMissile {
     if (this.alive) {
       this.v = this.t < 0.55 ? 50 + this.t * 270 : this.wp.speed;
       if (!this.free && this.t > 0.1) {
-        camera.getWorldDirection(_A); const O = camera.position;
+        const sg = sight(); _A.copy(sg.dir); const O = sg.pos;
         _v.copy(this.p).sub(O); const along = _v.dot(_A);
         // command to line of sight: close the lateral error and feed forward the LOS rotation
         const tau = this.t < 0.8 ? 0.45 : 0.32;
@@ -1296,7 +1297,7 @@ class TowMissile {
         this.trail += dt; if (this.trail > 0.035) { this.trail = 0; SMK.spawn({ x: this.p.x, y: this.p.y, z: this.p.z, vy: 0.3, life: 1.3, s0: 0.35, s1: 2.2, c0: [0.75, 0.74, 0.72, 0.3], c1: [0.8, 0.8, 0.8, 0], tile: ri(0, 1), drag: 1, wind: 0.5 }); }
         missileMesh.position.copy(this.p); missileMesh.lookAt(_v.copy(this.p).add(this.d));
         const dc = camera.position.distanceTo(this.p), wpp = 2 * dc * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
-        missileMesh.userData.flare.scale.setScalar(Math.max(1.6, wpp * 16) * (0.85 + 0.3 * Math.sin(this.t * 60)));
+        missileMesh.userData.flare.scale.setScalar(Math.max(1.6, wpp * 16) * (0.85 + 0.3 * Math.sin(this.t * 60)) * (CINE.on ? 0.4 : 1));
         hissSet(0.22 * clamp(120 / (dc + 40), 0.05, 1));
       }
     } else {
@@ -1742,6 +1743,7 @@ function saveBest(id, v) { try { if (v > best(id)) localStorage.setItem('filogui
 const MAPCARDS = [['fiume', 'Fiume', 'Torre sopra la città sul fiume: ponti, mercati, campi sportivi e un deposito di carburante.'], ['valle', 'Valle', 'Collina sopra il villaggio di fango: un convoglio scende la strada della valle.'], ['porto', 'Porto', 'Gru, container e navi: il deposito di armi è nei magazzini del molo.'], ['metropoli', 'Metropoli', 'Grattacieli, stadio pieno, viali trafficati e la torre del comando nemico.'], ['montagna', 'Montagna', 'Paese tra le cime innevate e i boschi di abeti, convoglio sulla strada della valle.'], ['oasi', 'Oasi', 'Città di fango tra le dune, palmeti, un forte. Tempeste di sabbia.'], ['base', 'Base aerea', 'Pista, hangar, caccia parcheggiati, bunker di munizioni.'], ['industria', 'Zona industriale', 'Raffineria con decine di serbatoi, ciminiere e oleodotti.'], ['periferia', 'Periferia', 'Villette, autostrada lungo il fiume, fattorie fino all’orizzonte.'], ['fronte', 'Fronte', 'Zona di guerra: trincee, crateri ovunque, villaggio in rovina, carri bruciati. Pochi civili.'], ['aeroporto', 'Aeroporto', 'Aeroporto internazionale a grandezza reale: piste da 4 km, terminal, aerei di linea, rampa militare.'], ['notte', 'Rampa balistica', 'Rampa nel deserto: missili balistici e da crociera contro basi e città, di giorno o di notte.'], ['altopiano', 'Altopiano', 'Zona militare senza civili: un impianto nucleare scavato sotto la montagna. Servono le bombe anti-bunker.'], ['gola', 'Gola', 'Canyon di roccia rossa senza civili: depositi di missili scavati nelle pareti e lanciatori sulla strada.'], ['deserto', 'Deserto', 'Base aerea tra le dune: caccia sul piazzale e rifugi corazzati in cemento armato.'], ['steppa', 'Steppa', 'Steppa d’inverno: un campo di silos missilistici blindati e lanciatori mobili.'], ['fiordo', 'Fiordo', 'Base navale nel fiordo: fregate alla fonda e bacini per sottomarini scavati nella scogliera.'], ['ghiacciaio', 'Ghiacciaio', 'La fortezza sotto il ghiacciaio: sale di comando a 220 m nel granito. Serve la B61 anti-bunker.'], ['oceano', 'Oceano', 'Mare aperto dal ponte di un cacciatorpediniere: flotta nemica, fregate alla fonda, siluri e Harpoon.'], ['arcipelago', 'Arcipelago', 'Dalla plancia di una portaerei: batterie costiere nei bunker, navi alla fonda, aerei imbarcati.']];
 function renderMenu() {
   $('#bld').innerHTML = [['on', 'Sì'], ['off', 'No']].map(([k, l]) => `<button class="qb${(LIFE.blood ? 'on' : 'off') === k ? ' on' : ''}" data-b="${k}">${l}</button>`).join('');
+  $('#cin').innerHTML = [['on', 'Sì'], ['off', 'No']].map(([k, l]) => `<button class="qb${(CINE.want ? 'on' : 'off') === k ? ' on' : ''}" data-c="${k}">${l}</button>`).join('');
   $('#qual').innerHTML = ['alta', 'media', 'bassa'].map((l) => `<button class="qb${Q.level === l ? ' on' : ''}" data-q="${l}">${l[0].toUpperCase() + l.slice(1)}</button>`).join('');
   $('#wsel').innerHTML = WKINDS.map(([k, n]) => `<button data-w="${k}" class="${S.weatherSel === k ? 'on' : ''}">${n}</button>`).join('');
   $('#tsel').innerHTML = [['casuale', 'Casuale'], ['giorno', 'Giorno'], ['alba', 'Alba'], ['tramonto', 'Tramonto'], ['notte', 'Notte']].map(([k, n]) => `<button data-t="${k}" class="${S.timeSel === k ? 'on' : ''}">${n}</button>`).join('');
@@ -1834,7 +1836,7 @@ function goMenu() {
   if (S.vm) S.vm.g.visible = true;
 }
 function start(id, free = false) {
-  auInit(); menuEl.hidden = true; endEl.hidden = true; showLoad(true); S.free = free; S.mode = 'loading';
+  cineEnd(); auInit(); menuEl.hidden = true; endEl.hidden = true; showLoad(true); S.free = free; S.mode = 'loading';
   setTimeout(() => {
     loadMap(id); S.dirty = true; showLoad(false);
     const m = S.M.mission;
@@ -1901,8 +1903,116 @@ function renderTable() {
 
 /* ======================= firing ======================= */
 function totalAmmo() { if (!S.arsenal) return S.ammo; let n = 0; for (const k in S.arsenal) n += S.arsenal[k]; return n; }
+/* ======================= cinematic shots =======================
+   With the option on, every single shot is filmed: the weapon as it fires, the whole flight of the round from a camera travelling with it, the strike on the target.
+   The game goes on underneath — the film camera only replaces the picture, never the sight: a wire-guided missile is still steered through the sight (a red ring shows where it points). */
+const SIGHT = { pos: new V3(), dir: new V3(0, 0, -1) };
+const CINE = { want: (() => { try { return localStorage.getItem('filoguidato.cine') === '1'; } catch (_) { return false; } })(), on: false, st: '', vm: null, bullet: null,
+  cam: new V3(), look: new V3(), from: new V3(), fromL: new V3(), vd: new V3(0, 0, -1), pp: new V3(), Lc: new V3(), Wc: new V3(), Pb: new V3(), I: new V3(), foc: 10, ap: 1, fov: 46 };
+const cineEl = $('#cine'), cinePip = $('#cinep'); window.__CINE = CINE;
+function sight() { if (!CINE.on) { SIGHT.pos.copy(camera.position); camera.getWorldDirection(SIGHT.dir); } return SIGHT; } // where the weapon is looking: the camera itself, except while a film camera has taken its place
+const cineOK = (wp) => CINE.want && !CINE.on && S.mode === 'play' && !S.battle && S.M && S.M.weapon !== 'ballistic' && !(wp && wp.auto);
+function vmMuzzle(out) { if (S.vm) { const mz = S.vm.muzzles[0]; S.vm.g.updateMatrixWorld(true); return S.vm.g.localToWorld(out.copy(mz)); } return out.copy(SIGHT.pos).addScaledVector(SIGHT.dir, 1.2); }
+// what the film shows of rounds the game never drew: the rifle bullet, the mortar bomb, the rocket of the RPG and of the Javelin
+const CPROP = (() => {
+  const cu = stdMat(0xb4703a, 0.32, 0.85), bl = new THREE.Group(); { const a = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.006, 0.03, 12), cu); a.rotation.x = Math.PI / 2; a.position.z = -0.008; bl.add(a); const b = new THREE.Mesh(new THREE.ConeGeometry(0.0065, 0.034, 12), cu); b.rotation.x = Math.PI / 2; b.position.z = 0.024; bl.add(b); }
+  const shell = bombMesh.clone(); shell.scale.setScalar(0.145); const rocket = missileMesh.clone(); rocket.scale.setScalar(0.85); rocket.traverse((o) => { if (o.isSprite) o.scale.setScalar(0.5); });
+  const P = { bullet: bl, shell, rocket }; for (const k in P) { P[k].visible = false; scene.add(P[k]); } bl.scale.set(1.5, 1.5, 2.1); return P; })();
+function cineBullet(o, d, v, T, mz) { return (CINE.bullet = { o: o.clone(), d: d.clone(), v, T, t: 0, p: mz.clone(), off: mz.clone().sub(o), alive: true, isBullet: true }); }
+function cineTick(gdt) { // advances what only the film needs, in game time
+  const b = CINE.bullet; if (b && b.alive) { b.t = Math.min(b.T, b.t + gdt); const t = b.t, k = Math.max(0, 1 - b.v * t / 30); b.p.set(b.o.x + b.d.x * b.v * t + b.off.x * k, b.o.y + b.d.y * b.v * t - 4.905 * t * t + b.off.y * k, b.o.z + b.d.z * b.v * t + b.off.z * k);
+    if ((b.pf = (b.pf || 0) + gdt) > 0.004) { b.pf = 0; SMK.spawn({ x: b.p.x, y: b.p.y, z: b.p.z, vx: 0, vy: 0, vz: 0, life: 0.09, s0: 0.03, s1: 0.2, c0: [0.9, 0.9, 0.92, 0.16], c1: [0.9, 0.9, 0.92, 0], tile: 0 }); }
+    if (b.t >= b.T) b.alive = false; }
+  const d = CINE.dummy; if (d && d.alive) { d.t += gdt; if (d.t >= d.dur) d.alive = false; }
+}
+function cineStart(sub, o = {}) {
+  if (CINE.on) return; const C = CINE, wp = o.wp || sub.wp, s = sight();
+  Object.assign(C, { on: true, sub, wp, st: o.st || (o.launch ? 'launch' : 'flight'), t: 0, ti: 0, bl: 1, first: true, R: o.R ?? wp.R ?? 4, D: o.D ?? 7, steer: !!o.steer, tsL: o.tsL ?? 1, tsL0: o.tsL0 ?? o.tsL ?? 1, tsF: o.tsF ?? 1, lt: o.lt ?? 1, hold: o.hold ?? 3, witness: !!o.witness, isBullet: !!sub.isBullet, fovF: o.fov ?? 48, fovL: o.fovL ?? 40, prop: o.prop ? CPROP[o.prop] : null, dummy: o.dummy ? sub : null, n: 0 });
+  const L = (o.from || s.pos).clone(), Ld = (o.dir || s.dir).clone().normalize(), right = new V3(-Ld.z, 0, Ld.x); if (right.lengthSq() < 1e-4) right.set(1, 0, 0); right.normalize();
+  C.vd.copy(Ld); C.pp.copy(sub.p); C.side = 1; (C.L ||= new V3()).copy(L);
+  // the launch camera: in front of the weapon and a little to one side, looking back at it; if that spot is inside a wall or a slope, the other side, then over the shoulder
+  C.high = !!o.high; C.Ld = Ld;
+  // on a phone held upright the picture is narrow: the camera stands almost in the line of fire, a little aside, so weapon and round are one behind the other and both fit. A mortar, which fires upward, is taken from the side.
+  // (There is no gunner to show: the shot is a close-up of the muzzle, the rest of the weapon falling away out of focus behind it.)
+  { const a = C.isBullet ? 0.62 : o.high ? 4.2 : 2.4, b = C.isBullet ? 0.17 : o.high ? 3 : 0.6, c = C.isBullet ? 0.05 : o.high ? 0.5 : 0.22; let ok = false;
+    for (const [sg, up] of [[1, 0], [-1, 0], [1, 1.6], [-1, 1.6]]) { C.Lc.copy(L).addScaledVector(Ld, a).addScaledVector(right, b * sg); C.Lc.y += c + up; if (!hitTest(C.Lc) && C.Lc.y > W.H(C.Lc.x, C.Lc.z) + 0.4) { ok = true; C.side = sg; break; } }
+    if (!ok) { C.Lc.copy(L).addScaledVector(Ld, -1.6).addScaledVector(right, 0.8); C.Lc.y += 1.3; } }
+  if (o.st === 'witness') cineWitness(sub.T || sub.p, null);
+  C.cam.copy(C.st === 'launch' ? C.Lc : C.st === 'witness' ? C.Wc : sub.p); C.look.copy(sub.p); C.fov = C.st === 'launch' ? C.fovL : C.fovF;
+  // the weapon stays where it stands, in the world, while the camera leaves it
+  if (S.vm && o.launch) { const g = S.vm.g; g.updateMatrixWorld(true); C.vm = { g, p: g.position.clone(), q: g.quaternion.clone() }; scene.attach(g); g.visible = true; } else C.vm = null;
+  if (C.prop) C.prop.visible = true;
+  if (C.st === 'launch') S.ts = C.tsL0; /* at once: one ordinary frame would carry a bullet thirty metres past the camera */
+  document.body.classList.add('cine'); cineEl.hidden = false; requestAnimationFrame(() => cineEl.classList.add('in')); $('#cinel').textContent = wp.name + (C.steer ? ' · trascina per guidarlo' : ''); cinePip.style.display = 'none';
+}
+function cineEnd() {
+  const C = CINE; if (!C.on) return; C.on = false; C.st = ''; S.ts = 1; lastFov = -1;
+  if (C.vm) { const g = C.vm.g; camera.add(g); g.position.copy(C.vm.p); g.quaternion.copy(C.vm.q); g.scale.setScalar(1); g.visible = false; C.vm = null; }
+  if (C.prop) C.prop.visible = false; C.prop = null; CPROP.bullet.visible = false; C.bullet = null; C.dummy = null; C.sub = null;
+  document.body.classList.remove('cine'); cineEl.classList.remove('in'); cineEl.hidden = true; S.shake = 0;
+}
+function cineWitness(T, A) { // a camera standing off to one side of the target, far enough to hold the whole explosion in frame
+  const C = CINE, R = C.R, dist = clamp(R * 3 + 45, 55, 4200), h = clamp(R * 0.8 + 16, 16, 1500); let ax = T.x - (A ? A.x : SIGHT.pos.x), az = T.z - (A ? A.z : SIGHT.pos.z); const l = Math.hypot(ax, az) || 1; ax /= l; az /= l;
+  for (const sg of [C.side, -C.side]) { C.Wc.set(T.x - ax * dist * 0.4 - az * dist * sg, 0, T.z - az * dist * 0.4 + ax * dist * sg); C.Wc.y = Math.max(T.y, W.H(C.Wc.x, C.Wc.z), W.hasWater ? 0 : -1e9) + h; if (!hitTest(C.Wc)) break; C.Wc.y += h; }
+}
+function cineCamera(dt) {
+  const C = CINE, sub = C.sub; C.t += dt; C.n++;
+  if (S.mode !== 'play' || !sub || C.t > 80) { cineEnd(); return; }
+  const p = sub.p, cp = _cv1, cl = _cv2; let fov = C.fovF, foc = 10, ap = 1;
+  if (sub.alive) { _cv3.copy(p).sub(C.pp); if (_cv3.lengthSq() > 1e-9) C.vd.lerp(_cv3.normalize(), C.first ? 1 : Math.min(1, dt * 9)).normalize(); C.pp.copy(p); }
+  const vd = C.vd, side = _cv3.set(-vd.z, 0, vd.x); if (side.lengthSq() < 1e-4) side.set(1, 0, 0); side.normalize().multiplyScalar(C.side);
+  const rem = sub.dur != null ? sub.dur - sub.t : sub.T != null && sub.isBullet ? sub.T - sub.t : 99; // seconds of flight left, where the round knows it
+  if (C.prop && sub.alive) { C.prop.position.copy(p); C.prop.lookAt(cl.copy(p).add(vd)); if (C.isBullet) C.prop.rotateZ(C.t * 40); } else if (C.prop && !sub.alive) C.prop.visible = false;
+  if (C.st === 'launch') {
+    { const k = clamp((C.t / C.lt - 0.4) / 0.6, 0, 1); S.ts = C.tsL0 + (C.tsL - C.tsL0) * k * k; } /* almost stopped as the round leaves the weapon, then let go */
+    cp.copy(C.Lc); if (C.high) cl.copy(C.L).lerp(p, 0.45 + 0.55 * clamp(C.t / (C.lt * 0.5), 0, 1)); else cl.copy(C.L).lerp(p, 0.3); /* the weapon and the round coming out of it */ fov = C.fovL; foc = cp.distanceTo(cl); ap = C.isBullet ? 5 : C.high ? 1.5 : 4;
+    const passed = !C.high && _cv4.copy(p).sub(C.Lc).dot(C.Ld) > -0.25; /* the round has reached the camera: from here the camera goes with it */
+    if (C.t > C.lt || !sub.alive || passed) { C.st = sub.alive ? 'flight' : 'impact'; C.bl = 0; C.from.copy(C.cam); C.fromL.copy(C.look); if (!sub.alive) cineImpact(); }
+  }
+  if (C.st === 'flight') {
+    S.ts += ((rem < (C.isBullet ? 0.05 : 2.4) ? (C.isBullet ? 0.07 : 1) : C.tsF) - S.ts) * Math.min(1, dt * 5);
+    const D = C.D * (C.isBullet ? 1 + 5 * (1 - clamp(rem / 0.05, 0, 1)) : 1); // near the end the bullet runs ahead of the camera, which stays back to watch it strike
+    cp.copy(p).addScaledVector(vd, -D).addScaledVector(side, D * 0.22); cp.y += D * 0.26; cl.copy(p).addScaledVector(vd, D * 3);
+    if (C.bl < 1) { C.bl = Math.min(1, C.bl + dt / 0.55); const e = C.bl * C.bl * (3 - 2 * C.bl); cp.lerpVectors(C.from, cp, e); cl.lerpVectors(C.fromL, cl, e); fov = C.fovL + (C.fovF - C.fovL) * e; }
+    foc = D; ap = C.isBullet ? 1.5 : 1.1;
+    if (!sub.alive) { C.st = 'impact'; cineImpact(); }
+    else if (C.witness && sub.dur > 3.5 && rem < 1.7) { C.st = 'witness'; cineWitness(sub.T || p, sub.A); C.first = true; }
+  }
+  if (C.st === 'witness') {
+    S.ts += ((rem > 2.4 ? C.tsF : 1) - S.ts) * Math.min(1, dt * 5);
+    const T = sub.T || C.I; cp.copy(C.Wc); cl.copy(sub.alive && rem < 1.2 ? p : T).lerp(T, 0.6); cl.y += C.R * 0.2; fov = 40; foc = cp.distanceTo(T); ap = 0.5;
+    if (!sub.alive) { C.st = 'impact'; C.I.copy(sub.T || p); C.Pb.copy(C.Wc); C.ti = 0; }
+  }
+  if (C.st === 'impact') {
+    C.ti += dt; S.ts += ((C.isBullet && C.ti < 0.8 ? 0.22 : 1) - S.ts) * Math.min(1, dt * 3);
+    cp.copy(C.cam).lerp(C.Pb, 1 - Math.exp(-dt * 3.2)); cl.copy(C.look).lerp(_cv3.copy(C.I).setY(C.I.y + C.R * 0.25), 1 - Math.exp(-dt * 6)); fov = 44; foc = cp.distanceTo(C.I); ap = 0.6;
+    if (C.ti > C.hold) { cineEnd(); return; }
+  }
+  { const gy = Math.max(W.H(cp.x, cp.z), W.hasWater ? 0 : -1e9) + (C.isBullet ? 0.25 : 1); if (cp.y < gy) cp.y = gy; }
+  C.cam.copy(cp); C.look.copy(cl);
+  const sh = C.st === 'launch' ? 0.004 : C.st === 'flight' ? 0.0025 * Math.min(4, C.D) : 0.02; // a camera held in the hand, or shaken by the air
+  camera.position.set(cp.x + Math.sin(C.t * 7.3) * sh, cp.y + Math.sin(C.t * 9.1 + 1) * sh, cp.z + Math.cos(C.t * 6.7) * sh); camera.up.set(0, 1, 0); camera.lookAt(cl);
+  C.fov = C.first ? fov : C.fov + (fov - C.fov) * Math.min(1, dt * 5); camera.fov = C.fov; camera.updateProjectionMatrix(); lastFov = -1; camera.updateMatrixWorld();
+  C.foc = foc; C.ap = ap; C.first = false;
+  if (C.steer && sub.alive) { // where the sight is pointing, seen from the film camera
+    if (C.n % 3 === 0) C.aimD = rangeFind(5000) || 2500; _cv3.copy(SIGHT.pos).addScaledVector(SIGHT.dir, C.aimD || 2500).project(camera);
+    if (_cv3.z < 1 && Math.abs(_cv3.x) < 1 && Math.abs(_cv3.y) < 1) { cinePip.style.display = 'block'; cinePip.style.left = ((_cv3.x * 0.5 + 0.5) * innerWidth).toFixed(1) + 'px'; cinePip.style.top = ((-_cv3.y * 0.5 + 0.5) * innerHeight).toFixed(1) + 'px'; } else cinePip.style.display = 'none';
+  } else if (cinePip.style.display !== 'none') cinePip.style.display = 'none';
+}
+function cineImpact() { // the round has gone off: the camera stops following, draws back and up, and holds on the place
+  const C = CINE; C.I.copy(C.sub.p); C.ti = 0; const pb = C.isBullet ? 6 : clamp(C.R * 2.6 + 9, 9, 3800);
+  C.Pb.copy(C.I).addScaledVector(C.vd, -pb).addScaledVector(_cv3.set(-C.vd.z, 0, C.vd.x).normalize(), pb * 0.3 * C.side); C.Pb.y = Math.max(C.Pb.y, C.I.y) + pb * (C.isBullet ? 0.2 : 0.45);
+  if (hitTest(C.Pb)) C.Pb.y += pb * 0.8;
+}
+const _cv1 = new V3(), _cv2 = new V3(), _cv3 = new V3(), _cv4 = new V3();
+function cineStrike(st) { // bombs, shells and missiles that come down on a designated point: followed in, then seen from beside the target
+  const wp = st.wp, own = wp.path === 'mortar' || wp.path === 'jav' || !!wp.launcher, big = wp.path === 'ballistic' || wp.path === 'hyper' || wp.path === 'icbm' || wp.path === 'hyperc';
+  cineStart(st, { launch: own, high: true, from: st.A, dir: new V3(-Math.sin(S.yaw), 0, -Math.cos(S.yaw)), prop: st.mesh ? null : wp.path === 'jav' ? 'rocket' : wp.path === 'torpedo' ? null : 'shell', D: own ? 5 : big ? 34 : 15, lt: 1.5, tsL0: 0.02, tsL: 0.8,
+    tsF: clamp(st.dur / 9, 1, 3.2), witness: wp.path !== 'torpedo', hold: wp.fx === 'nuke' ? 10 : wp.salvo ? 3 + wp.salvo * 0.24 : wp.fx === 'cluster' ? 5.5 : wp.R > 60 ? 6.5 : 3.6, fov: 50 });
+}
+$('#cinex').addEventListener('click', () => cineEnd()); addEventListener('keydown', (e) => { if (CINE.on && (e.code === 'Escape' || e.code === 'Enter')) { e.preventDefault(); cineEnd(); } });
 function fire() {
-  if (S.mode !== 'play' || S.paused) return; auInit();
+  if (S.mode !== 'play' || S.paused || CINE.on) return; auInit();
   const M = S.M;
   if (M.weapon === 'ballistic') {
     if (S.phase !== 'aim' || S.reload > 0) return;
@@ -1921,7 +2031,8 @@ function fire() {
   if (wp.kind === 'gun' || wp.kind === 'gl') {
     if (S.reload > 0) return; S.reload = wp.rate; S.arsenal[S.weapon]--; S.ammo = totalAmmo(); S.shots++;
     if (wp.kind === 'gun') gunFire(wp);
-    else { ballisticAim(_bd, wp.speed); _bd.x += rr(-1, 1) * wp.spread; _bd.y += rr(-1, 1) * wp.spread; _bd.normalize(); const mz = muzzleWorld(new V3()); S.nades.push(new Grenade(S.zoom ? camera.position.clone().addScaledVector(_bd, 3) : mz, _bd, wp)); if (!S.zoom) LIFE_M.muzzle(mz, 1.2); sfxGun(wp); S.shake = Math.max(S.shake, 0.12); }
+    else { ballisticAim(_bd, wp.speed); _bd.x += rr(-1, 1) * wp.spread; _bd.y += rr(-1, 1) * wp.spread; _bd.normalize(); const cin = cineOK(wp), mz = cin ? vmMuzzle(new V3()) : muzzleWorld(new V3()), gr = new Grenade(S.zoom && !cin ? camera.position.clone().addScaledVector(_bd, 3) : mz, _bd, wp); S.nades.push(gr); if (!S.zoom || cin) LIFE_M.muzzle(mz, cin ? 0.6 : 1.2, cin ? 0.003 : 0.06); sfxGun(wp); S.shake = Math.max(S.shake, 0.12);
+      if (cin) cineStart(gr, { launch: true, from: mz, dir: _bd, prop: 'rocket', D: 3.4, lt: 1.4, tsL0: 0.012, tsL: 0.25, tsF: 0.6, hold: 3, fovL: 44 }); }
     if ((S.hudN = (S.hudN || 0) + 1) % 5 === 0 || !wp.auto) { renderWeapons(); hud(); } return;
   }
   if (wp.kind === 'ally') {
@@ -1934,19 +2045,21 @@ function fire() {
     if (wp.rate) S.reload = wp.rate;
     const T = strikeTarget(); if (!T) { toast('Nessun bersaglio: inquadra il terreno', 'bad'); return; }
     { const pr = hallPredict(wp, T.x, T.z); if (pr && pr.hd < 30 && penSnap(wp, T.x, T.z)) toast(penOf(wp) && pr.h.cover > 12 ? `${wp.short} su ${hallShort(pr.h)}: arriverà a ${Math.round(pr.pen)} m${pr.bore ? ' (nel foro)' : ''}, l’obiettivo è a ${Math.round(pr.depth)} m` : `${wp.short} su ${hallShort(pr.h)}`, '', 4000); }
-    if (wp.path === 'oreshnik') { launchOreshnik(wp, T); S.arsenal[S.weapon]--; S.shots++; S.ammo = totalAmmo(); click(700, 0.06, 0.2); renderWeapons(); hud(); return; }
-    if (wp.salvo) { for (let k = 0; k < wp.salvo; k++) { const a = rr(0, 6.283), r = Math.sqrt(rnd()) * 70, Tk = T.clone().add(new V3(Math.cos(a) * r, 0, Math.sin(a) * r)); Tk.y = W.H(Tk.x, Tk.z); QUEUE.push({ t: k * 0.22, fn: () => S.strikes.push(new Strike(wp, Tk, k > 0)) }); } }
-    else S.strikes.push(new Strike(wp, T)); S.arsenal[S.weapon]--; S.shots++; S.ammo = totalAmmo(); click(700, 0.06, 0.2); click(900, 0.06, 0.2, 0.12); renderWeapons(); hud(); return;
+    const cin = cineOK(wp);
+    if (wp.path === 'oreshnik') { launchOreshnik(wp, T); if (cin) cineStart({ p: T.clone(), T: T.clone(), dur: S.battle ? 3.5 : 18, t: 0, alive: true, wp }, { st: 'witness', dummy: true, R: 190, tsF: 3, hold: 7 }); S.arsenal[S.weapon]--; S.shots++; S.ammo = totalAmmo(); click(700, 0.06, 0.2); renderWeapons(); hud(); return; }
+    if (wp.salvo) { for (let k = 0; k < wp.salvo; k++) { const a = rr(0, 6.283), r = Math.sqrt(rnd()) * 70, Tk = T.clone().add(new V3(Math.cos(a) * r, 0, Math.sin(a) * r)); Tk.y = W.H(Tk.x, Tk.z); QUEUE.push({ t: k * 0.22, fn: () => { const st = new Strike(wp, Tk, k > 0); S.strikes.push(st); if (k === 0 && cin) cineStrike(st); } }); } }
+    else { const st = new Strike(wp, T); S.strikes.push(st); if (cin) cineStrike(st); } S.arsenal[S.weapon]--; S.shots++; S.ammo = totalAmmo(); click(700, 0.06, 0.2); click(900, 0.06, 0.2, 0.12); renderWeapons(); hud(); return;
   }
   if (S.reload > 0 || S.missiles.some((m) => m.alive)) return;
   const vm = S.vm, mz = vm.muzzles[S.tube++ % vm.muzzles.length];
   vm.g.updateMatrixWorld(true); const origin = vm.g.localToWorld(mz.clone());
   camera.getWorldDirection(_A);
-  S.missiles.push(new TowMissile(origin, _A.clone(), wp));
+  const tm = new TowMissile(origin, _A.clone(), wp); S.missiles.push(tm); if (cineOK(wp)) cineStart(tm, { launch: true, steer: true, from: origin, dir: _A, D: 7.5, lt: 1.4, tsL0: 0.06, tsL: 0.85, tsF: 1, hold: 3.2, fovL: 44 });
   S.arsenal[S.weapon]--; S.ammo = totalAmmo(); S.shots++; S.reload = 2.6; renderWeapons();
   vm.g.position.z += 0.09; vm.g.position.y += 0.015; S.shake = Math.max(S.shake, 0.18);
-  for (let i = 0; i < 10; i++) { rdir(_v); SMK.spawn({ x: origin.x + _A.x * 1.5, y: origin.y + _A.y * 1.5, z: origin.z + _A.z * 1.5, vx: _A.x * rr(4, 10) + _v.x * 2, vy: _A.y * 6 + _v.y * 2, vz: _A.z * rr(4, 10) + _v.z * 2, life: rr(0.8, 1.6), s0: 0.6, s1: rr(2.5, 4), c0: [0.78, 0.76, 0.72, 0.55], c1: [0.8, 0.8, 0.78, 0], tile: ri(0, 1), drag: 2 }); }
-  ADD.spawn({ x: origin.x + _A.x * 0.6, y: origin.y + _A.y * 0.6, z: origin.z + _A.z * 0.6, life: 0.09, s0: 1.2, s1: 2.2, c0: [8, 5, 2.5, 1], c1: [3, 1, 0.2, 0], tile: 3 });
+  const fk = CINE.on ? -1 : 1; /* filmed from in front: the launch motor's blast leaves by the back of the tube, as it does, instead of veiling the muzzle */
+  for (let i = 0; i < 10; i++) { rdir(_v); SMK.spawn({ x: origin.x + _A.x * 1.5 * fk, y: origin.y + _A.y * 1.5 * fk, z: origin.z + _A.z * 1.5 * fk, vx: _A.x * rr(4, 10) * fk + _v.x * 2, vy: _A.y * 6 * fk + _v.y * 2, vz: _A.z * rr(4, 10) * fk + _v.z * 2, life: rr(0.8, 1.6), s0: 0.6, s1: rr(2.5, 4), c0: [0.78, 0.76, 0.72, 0.55], c1: [0.8, 0.8, 0.78, 0], tile: ri(0, 1), drag: 2 }); }
+  ADD.spawn({ x: origin.x + _A.x * 0.6, y: origin.y + _A.y * 0.6, z: origin.z + _A.z * 0.6, life: CINE.on ? 0.01 : 0.09, s0: CINE.on ? 0.5 : 1.2, s1: CINE.on ? 0.9 : 2.2, c0: [8, 5, 2.5, 1], c1: [3, 1, 0.2, 0], tile: 3 });
   sfxLaunch(false); click(1800, 0.02, 0.15, 1.2); click(1500, 0.03, 0.15, 2.2); LIFE_M.heard('missile');
   hud();
 }
@@ -2242,7 +2355,8 @@ let drag = null; const keys = {};
 function aim(dx, dy) {
   if (S.mode !== 'play' && S.mode !== 'menu') return; if (S.mode === 'menu' || S.paused) return;
   if (S.M.weapon === 'ballistic' && S.phase !== 'aim') return;
-  const k = (isTouch ? 0.0046 : 0.0032) * (camera.fov / 70);
+  if (CINE.on && !CINE.steer) return; /* watching, not aiming — except a wire-guided missile, which still needs the hand */
+  const k = (isTouch ? 0.0046 : 0.0032) * ((CINE.on ? S.fov : camera.fov) / 70);
   const L = S.info.cam;
   if (S.map) { // top view: the finger drags the ground
     const mpp = 2 * S.map.h * Math.tan(camera.fov * Math.PI / 360) / innerHeight, cy = Math.cos(S.yaw), sy = Math.sin(S.yaw), fy = S.battle ? 1 / Math.max(0.6, Math.sin(S.bPhi || Math.PI / 2)) : 1; if (S.battle && B) B.cam = null;
@@ -2305,6 +2419,7 @@ $('#abar').addEventListener('pointerdown', (e) => e.stopPropagation());
 $('#rcn').addEventListener('pointerdown', (e) => e.stopPropagation()); $('#rcn').addEventListener('click', (e) => { e.stopPropagation(); startRecon(); });
 $('#abar').addEventListener('click', (e) => { e.stopPropagation(); const b = e.target.closest('button[data-a]'); if (b) { selectWeapon(b.dataset.a); $('#abar').hidden = true; renderBar(); } });
 $('#restart').addEventListener('click', () => { pauseEl.hidden = true; S.paused = false; start(...(S.lastStart || [S.M.id, false])); });
+$('#cin').addEventListener('click', (e) => { const b = e.target.closest('.qb'); if (!b) return; CINE.want = b.dataset.c === 'on'; try { localStorage.setItem('filoguidato.cine', CINE.want ? '1' : '0'); } catch (_) {} renderMenu(); });
 $('#bld').addEventListener('click', (e) => { const b = e.target.closest('.qb'); if (!b) return; LIFE.blood = b.dataset.b === 'on'; try { localStorage.setItem('filoguidato.blood', LIFE.blood ? '1' : '0'); } catch (_) {} renderMenu(); });
 $('#qual').addEventListener('click', (e) => { const b = e.target.closest('.qb'); if (!b) return; setQuality(b.dataset.q); PR = PRmax = Math.min(devicePixelRatio || 1, Q.pr); resize(); renderMenu(); });
 $('#tomenu').addEventListener('click', goMenu);
@@ -2512,10 +2627,11 @@ function update(dt) {
   S.fov += (fovT - S.fov) * Math.min(1, dt * 16); if (Math.abs(S.fov - fovT) < 0.01) S.fov = fovT;
   if (S.fov !== lastFov) { camera.fov = S.fov; camera.updateProjectionMatrix(); lastFov = S.fov; }
   camera.updateMatrixWorld();
+  SIGHT.pos.copy(camera.position); camera.getWorldDirection(SIGHT.dir); if (CINE.on) cineCamera(dt); /* from here on `camera` is what is drawn; the weapon looks through SIGHT */
 
-  if (S.vm) { const b = S.vm.g.userData.base; S.vm.g.position.lerp(b, Math.min(1, dt * 6)); }
+  if (S.vm && !CINE.vm) { const b = S.vm.g.userData.base; S.vm.g.position.lerp(b, Math.min(1, dt * 6)); }
   if (S.vm && S.vm.rocket) { const wp = WEAPONS[S.weapon]; S.vm.rocket.visible = !S.vmShot || S.time - S.vmShot > (wp && wp.rate ? wp.rate * 0.62 : 2); } /* the rocket leaves with the shot; the next one is in the tube a little before the weapon is ready again */
-  if (S.vm && S.mode === 'play') S.vm.g.visible = !S.zoom && !S.map && (S.zf || 1) < 1.3;
+  if (CINE.vm) CINE.vm.g.visible = CINE.t < CINE.lt + 1.6; else if (S.vm && S.mode === 'play') S.vm.g.visible = !CINE.on && !S.zoom && !S.map && (S.zf || 1) < 1.3;
   if (S.map) { if (S.mode !== 'play') setMap(false); else drawMapUI(); }
 
   if (S.mode === 'play' && M) {
@@ -2532,7 +2648,7 @@ function update(dt) {
   }
   for (const v of S.vehicles) v.update(gdt);
   S.vehicles = S.vehicles.filter((v) => !v.escaped && !(v.dead > 90));
-  S.missiles = S.missiles.filter((ms) => ms.update(gdt));
+  S.missiles = S.missiles.filter((ms) => ms.update(gdt)); if (CINE.on) cineTick(gdt);
   if (S.ballistic) S.ballistic.update(gdt);
   if (wlist && !wlist.hidden && S.mode !== 'play') wlist.hidden = true;
   for (let i = QUEUE.length - 1; i >= 0; i--) { const q = QUEUE[i]; q.t -= gdt; if (q.t <= 0) { QUEUE.splice(i, 1); q.fn(); } }
@@ -2603,6 +2719,7 @@ function cinema(dt) {
   // Aimed at a kilometre, everything from a few hundred metres to the horizon is sharp — only what is close to the lens goes soft. (The old rule blurred above and below the aim point, like a photo of a model.)
   { const zk = Math.tan(baseFov() * Math.PI / 360) / Math.tan(camera.fov * Math.PI / 360); POST.aperture = 20 * Math.pow(zk, 1.6) / Math.max(1, POST.focus); POST.farBlur = 0; }
   POST.maxNear = S.zoom ? 9 : 1.8; POST.maxCoc = window.__noDOF || S.map ? 0 : S.zoom ? 9 : 7;
+  if (CINE.on) { POST.focus = CINE.foc; POST.aperture = CINE.ap; POST.farBlur = 0; POST.maxNear = 6; POST.maxCoc = window.__noDOF ? 0 : 7; } /* the film camera focuses on the round */
   // motion blur when the view swings quickly
   { const dyaw = S.yaw - (S._py ?? S.yaw), dp = S.pitch - (S._pp ?? S.pitch); S._py = S.yaw; S._pp = S.pitch; const vf = camera.fov * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect), mx = clamp(-dyaw / hf * 0.6, -0.04, 0.04), my = clamp(dp / vf * 0.6, -0.04, 0.04); POST.motion.set(mx, my); }
   // sun shafts
@@ -2631,7 +2748,7 @@ function resize() { setRenderSize(innerWidth, innerHeight, PR); camera.aspect = 
 addEventListener('resize', resize);
 // the near shadow map is redrawn every second frame (the sun does not move and a shadow one frame late cannot be seen); the wide one only when it asks
 let shF = 0;
-function render() { const sm = renderer.shadowMap; sm.autoUpdate = false; sm.needsUpdate = (shF++ & 1) === 0 || sunFar.shadow.needsUpdate === true; renderFrame(S.time, S.zoom); }
+function render() { const sm = renderer.shadowMap; sm.autoUpdate = false; sm.needsUpdate = (shF++ & 1) === 0 || sunFar.shadow.needsUpdate === true; renderFrame(S.time, S.zoom && !CINE.on); }
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
