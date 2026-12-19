@@ -1075,18 +1075,24 @@ function ballisticAim(out, v) { // fire-control computer: raise the barrel for t
   const a = 0.5 * Math.asin(Math.min(1, 9.81 * R / (v * v))), h = Math.hypot(out.x, out.z), el = Math.atan2(out.y, h) + a;
   out.set(out.x / h * Math.cos(el), Math.sin(el), out.z / h * Math.cos(el)); return out;
 }
+const _ga = new V3(), _gb = new V3();
 function gunFire(wp) {
   if (!wp.silent) LIFE_M.heard('gun');
   ballisticAim(_bd, wp.speed); _bd.x += rr(-1, 1) * wp.spread; _bd.y += rr(-1, 1) * wp.spread; _bd.z += rr(-1, 1) * wp.spread; _bd.normalize();
   const o = _bo.copy(camera.position).addScaledVector(_bd, 0.8);
-  const [t, hit] = trace(o, _bd, wp.speed, 0.004, 3.2, 3.5 / wp.speed); const end = _bp.clone();
-  const life = LIFE_M.hitSegment(o, end); let tt = t; window.__lastShot = { o: o.clone(), end: end.clone(), hit: hit && hit.k, life: life && life.k, d: _bd.clone() };
-  if (life) { end.lerpVectors(o, end, life.t); tt = t * life.t; }
+  // a rifle bullet flies until it meets something, out to the limit of the range-finder (about 5 km); automatic fire is followed for 3.2 s, which is past anything it can be aimed at.
+  // (It used to be 3.2 s for every gun: a sniper's bullet simply ceased to exist at 2.9 km, and an explosive one burst there in mid-air.)
+  const [t, hit] = trace(o, _bd, wp.speed, 0.004, wp.auto ? 3.2 : 6.6, 3.5 / wp.speed); const end = _bp.clone();
+  // people and cars are looked for along the real curved path, a short stretch at a time. Over a long shot the straight line from muzzle to impact runs metres below the bullet:
+  // a man standing in front of a distant background was missed by a bullet that passed through him.
+  let life = null, tt = t; { const v = wp.speed, a = _ga.copy(o), b = _gb;
+    for (let s = 0; s < t && !life; s += 0.12) { const e = Math.min(t, s + 0.12); b.set(o.x + _bd.x * v * e, o.y + _bd.y * v * e - 4.905 * e * e, o.z + _bd.z * v * e); const h = LIFE_M.hitSegment(a, b); if (h) { life = h; end.lerpVectors(a, b, h.t); tt = s + (e - s) * h.t; } a.copy(b); } }
+  window.__lastShot = { o: o.clone(), end: end.clone(), hit: hit && hit.k, life: life && life.k, d: _bd.clone() };
   const mz = muzzleWorld(new V3());
   if (!wp.auto || wp.tracer || (S.tube++ % 3) === 0) LIFE_M.tracer(S.zoom ? o.clone().addScaledVector(_bd, 6) : mz, end, wp.inc ? [7, 2.2, 0.4] : wp.auto ? [5, 2.3, 0.7] : [1.5, 1.5, 1.6], wp.speed);
   if (!S.zoom) LIFE_M.muzzle(mz, wp.auto ? 0.7 : 1);
   const dir = _bd.clone();
-  QUEUE.push({ t: tt, fn: () => bulletImpact(end, hit, life, wp, dir) });
+  if (hit || life) QUEUE.push({ t: tt, fn: () => bulletImpact(end, hit, life, wp, dir) }); /* a round that reaches nothing is spent: it does not go off in the sky */
   S.shake = Math.max(S.shake, wp.auto ? 0.06 : 0.25); if (S.vm) { S.vm.g.position.z += wp.auto ? 0.03 : 0.08; S.vmShot = S.time; }
   sfxGun(wp);
 }
