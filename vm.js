@@ -277,6 +277,7 @@ function buildRPG() {
   return { g: finish(g, 0.15, -0.33, -0.62, 0.05), muzzles: [new V3(0, 0, -1.42)], rocket: rk };
 }
 
+export { VB, mats, stencil, canvasTex, MSM }; // shared with rigs.js, which builds the rest of the scene around a filmed shot
 export function buildViewModels() {
   return { tow2: buildTOW(2), tow1: buildTOW(1), mg: buildMG(), sniper: buildRifle(false), barrett: buildRifle(true), agl: buildAGL(), mortar: buildMortar(), jav: buildJavelin(), rpg: buildRPG() };
 }

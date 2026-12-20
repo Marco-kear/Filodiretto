@@ -130,7 +130,7 @@ export function vehHeatMat(o) {
   return m;
 }
 let tagRT = null, heatRT = null; const _hc0 = new THREE.Color();
-export const POST = { ao: 0.85, sharp: 0.45, motion: new THREE.Vector2(), vision: 0, nv: 6, probe: 0, probeAt: { x: 0.5, y: 0.5 }, focus: 800, aperture: 3, farBlur: 1.6, maxCoc: 9, maxNear: 2.5, rays: 0.5, sun: new THREE.Vector3(0, 0, 0), waves: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)), vig: 0.32 };
+export const POST = { rad: new THREE.Vector3(), cine: 0, ao: 0.85, sharp: 0.45, motion: new THREE.Vector2(), vision: 0, nv: 6, probe: 0, probeAt: { x: 0.5, y: 0.5 }, focus: 800, aperture: 3, farBlur: 1.6, maxCoc: 9, maxNear: 2.5, rays: 0.5, sun: new THREE.Vector3(0, 0, 0), waves: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)), vig: 0.32 };
 const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const DOF_FS = `#include <packing>
 uniform sampler2D tColor, tDepth, tAO; uniform float cNear, cFar, focus, aperture, farBlur, maxCoc, maxNear, uAO; uniform vec2 res; varying vec2 vUv;
@@ -179,7 +179,7 @@ void main(){
   float ao = clamp(1.0 - occ / float(AOTAPS) * 3.8, 0.0, 1.0); ao = ao * ao * (3.0 - 2.0 * ao) * 0.6 + ao * 0.4;
   gl_FragColor = vec4(mix(1.0, ao, exp(-uFade * z * 1.6) * smoothstep(9.0, 22.0, z)), z, 0.0, 1.0); // nothing within a few metres of the lens: only the firing post is there
 }`;
-const FINAL_FS = `uniform sampler2D tTag; uniform float uTag; uniform sampler2D tDiffuse, tDepth, tHeat, tHeatD; uniform float uVision, uNV, uShimmer; uniform vec2 uMotion; uniform float uTime, uZoom, uVig, uGrain, uSat, uCon, uRays, uAspect, uSharp; uniform vec2 uPx; uniform vec3 uGain, uSun; uniform vec4 uWaves[4]; varying vec2 vUv;
+const FINAL_FS = `uniform sampler2D tTag; uniform float uTag; uniform sampler2D tDiffuse, tDepth, tHeat, tHeatD; uniform float uVision, uNV, uShimmer; uniform vec2 uMotion; uniform vec3 uRad; uniform float uCine; uniform float uTime, uZoom, uVig, uGrain, uSat, uCon, uRays, uAspect, uSharp; uniform vec2 uPx; uniform vec3 uGain, uSun; uniform vec4 uWaves[4]; varying vec2 vUv;
 void main(){
   vec2 uv = vUv;
   for (int i = 0; i < 4; i++) { vec4 w = uWaves[i]; if (w.w > 0.0) {
@@ -192,8 +192,10 @@ void main(){
   }
   vec3 c;
   if (uZoom > 0.5) { vec2 d = uv - 0.5; float r = dot(d, d); vec2 o = d * r * 0.02; c = vec3(texture2D(tDiffuse, uv + o).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - o).b); }
+  else if (uCine > 0.0) { vec2 d = uv - 0.5; vec2 o = d * dot(d, d) * 0.014 * uCine; c = vec3(texture2D(tDiffuse, uv + o).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - o).b); } // the film lens: a trace of colour fringing towards the corners
   else c = texture2D(tDiffuse, uv).rgb;
   if (dot(uMotion, uMotion) > 2e-7) { vec3 acc = c; for (int i = 1; i <= 7; i++) { float t = float(i) / 7.0 - 0.5; acc += texture2D(tDiffuse, uv + uMotion * t).rgb; } c = acc / 8.0; }
+  if (uRad.z > 0.0) { vec2 dv = uv - uRad.xy; float k = uRad.z * smoothstep(0.04, 0.6, length(dv * vec2(uAspect, 1.0))); vec3 acc = c; for (int i = 1; i <= 7; i++) acc += texture2D(tDiffuse, uv - dv * k * float(i) / 7.0).rgb; c = acc / 8.0; }
   if (uRays > 0.0 && uSun.z > 0.0) {
     vec2 dir = (uSun.xy - uv) / 28.0; vec2 p = uv; float acc = 0.0; float wgt = 1.0;
     for (int i = 0; i < 28; i++) { p += dir; float sky = step(0.9999995, texture2D(tDepth, p).x); acc += sky * min(max(dot(texture2D(tDiffuse, p).rgb, vec3(0.33)) - 1.5, 0.0), 2.5) * wgt; wgt *= 0.97; }
@@ -209,6 +211,8 @@ void main(){
   c = mix(vec3(l), c, uSat * (1.0 + 0.25 * (1.0 - smoothstep(0.0, 0.6, l)) * smoothstep(0.0, 0.08, l))); // a little more colour in the mid-tones, none added to the highlights
   c = 0.18 * pow(max(c, 0.0) / 0.18, vec3(uCon));
   c *= uGain;
+  if (uCine > 0.0) c *= 1.0 - uCine * 0.26 * smoothstep(0.3, 0.95, length((vUv - 0.5) * vec2(1.0, 1.4)) * 1.6); // and its fall-off towards the edges
+  if (uCine > 0.0) { float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722)); vec3 g = mix(vec3(l2), c, 0.88) * mix(vec3(0.94, 1.0, 1.07), vec3(1.05, 1.0, 0.93), smoothstep(0.08, 0.7, l2)); c = mix(c, g, uCine); } // the film's grade: cool shadows, warm highlights
   c *= mix(vec3(0.955, 0.99, 1.06), vec3(1.035, 1.005, 0.95), smoothstep(0.03, 0.55, dot(c, vec3(0.2126, 0.7152, 0.0722)))); // as film sees daylight: the shade leans to the blue of the sky that lights it, the sunlit side to the warmth of the sun
   if (uVision > 0.5) {
     float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -258,7 +262,7 @@ function makePost() {
     aoMat = new THREE.ShaderMaterial({ defines: { AOTAPS: Q.ao }, uniforms: { tDepth: { value: null }, cNear: { value: 0.3 }, cFar: { value: 1000 }, uFade: { value: 0 }, res: { value: new THREE.Vector2(16, 16) }, uProj: { value: new THREE.Vector2(1, 1) } }, vertexShader: QUAD_VS, fragmentShader: AO_FS, depthTest: false, depthWrite: false }); }
   bloomPass = new UnrealBloomPass(new THREE.Vector2(postW, postH), 0.28, 0.55, 1.05);
   dofMat = new THREE.ShaderMaterial({ defines: { TAPS: Math.max(1, Q.taps) }, uniforms: { tAO: { value: null }, uAO: { value: 0 }, tColor: { value: null }, tDepth: { value: null }, cNear: { value: 0.25 }, cFar: { value: 1000 }, focus: { value: 800 }, aperture: { value: 0 }, farBlur: { value: 0 }, maxCoc: { value: 9 }, maxNear: { value: 2.5 }, res: { value: new THREE.Vector2(postW, postH) } }, vertexShader: QUAD_VS, fragmentShader: DOF_FS, depthTest: false, depthWrite: false });
-  finalMat = new THREE.ShaderMaterial({ uniforms: { tTag: { value: null }, uTag: { value: 0 }, uMotion: { value: POST.motion }, uShimmer: { value: 0 }, tHeat: { value: null }, tHeatD: { value: null }, uVision: { value: 0 }, uNV: { value: 6 }, tDiffuse: { value: null }, tDepth: { value: null }, uTime: { value: 0 }, uZoom: { value: 0 }, uVig: { value: 0.32 }, uGrain: { value: 0.035 }, uSharp: { value: 0.45 }, uPx: { value: new THREE.Vector2(1 / 400, 1 / 800) }, uSat: { value: 1.0 }, uCon: { value: 1.16 }, uGain: { value: new THREE.Color(1.01, 1.0, 0.975) }, uWaves: { value: POST.waves }, uAspect: { value: 1 }, uSun: { value: new THREE.Vector3() }, uRays: { value: 0 } }, vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false });
+  finalMat = new THREE.ShaderMaterial({ uniforms: { tTag: { value: null }, uTag: { value: 0 }, uMotion: { value: POST.motion }, uRad: { value: POST.rad }, uCine: { value: 0 }, uShimmer: { value: 0 }, tHeat: { value: null }, tHeatD: { value: null }, uVision: { value: 0 }, uNV: { value: 6 }, tDiffuse: { value: null }, tDepth: { value: null }, uTime: { value: 0 }, uZoom: { value: 0 }, uVig: { value: 0.32 }, uGrain: { value: 0.035 }, uSharp: { value: 0.45 }, uPx: { value: new THREE.Vector2(1 / 400, 1 / 800) }, uSat: { value: 1.0 }, uCon: { value: 1.16 }, uGain: { value: new THREE.Color(1.01, 1.0, 0.975) }, uWaves: { value: POST.waves }, uAspect: { value: 1 }, uSun: { value: new THREE.Vector3() }, uRays: { value: 0 } }, vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false });
   if (!quad) quad = new FullScreenQuad(null);
   setRenderSize(innerWidth, innerHeight, renderer.getPixelRatio());
 }
@@ -285,7 +289,7 @@ export function renderFrame(time = 0, zoom = false) {
   quad.material = dofMat; renderer.setRenderTarget(dofRT); quad.render(renderer);
   if (Q.bloom) { bloomPass.renderToScreen = false; bloomPass.render(renderer, null, dofRT, 0, false); }
   const f = finalMat.uniforms;
-  f.uVision.value = POST.vision; f.uNV.value = POST.nv;
+  f.uVision.value = POST.vision; f.uNV.value = POST.nv; f.uCine.value = POST.cine;
   if (POST.vision === 2) {
     const hw = Math.max(16, postW >> 1), hh = Math.max(16, postH >> 1);
     if (!heatRT || heatRT.width !== hw || heatRT.height !== hh) { if (heatRT) heatRT.dispose(); heatRT = new THREE.WebGLRenderTarget(hw, hh); heatRT.depthTexture = new THREE.DepthTexture(hw, hh); heatRT.depthTexture.type = THREE.UnsignedIntType; }
@@ -1133,7 +1137,7 @@ void main(){
   vC = iC; vWP = (modelMatrix * vec4(iO, 1.0)).xyz;
 }`;
 const PF = `#include <packing>
-uniform sampler2D map; uniform vec3 sunV, sunC, ambC; uniform vec4 uFl[4]; uniform vec3 uFlC[4]; varying vec2 vZS;
+uniform sampler2D map; uniform vec3 sunV, sunC, ambC; uniform vec4 uFl[4]; uniform vec3 uFlC[4]; uniform float uK; varying vec2 vZS;
 #ifdef SOFT
 uniform sampler2D tSD; uniform vec2 uSRes; uniform float uSN, uSF;
 #endif
@@ -1150,7 +1154,7 @@ ${FOG_GLSL}
 void main(){
   vec4 t = texture2D(map, vUv); t.a *= softK();
   #ifdef ADD
-    gl_FragColor = vec4(applyFog(vC.rgb, vWP, 0.0), vC.a * t.a);
+    gl_FragColor = vec4(applyFog(vC.rgb * uK, vWP, 0.0), vC.a * t.a);
   #else
     float c = cos(vRot), s = sin(vRot); vec2 q = vec2(c * vQ.x - s * vQ.y, s * vQ.x + c * vQ.y) * 0.85;
     vec3 n = vec3(q, sqrt(max(0.0, 1.0 - dot(q, q))));
@@ -1172,6 +1176,7 @@ function softMode(on) { for (const ps of PSYS) { if (ps.soft === on) continue; p
   if (ps.add) Object.assign(m, { blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   else Object.assign(m, { blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }); m.needsUpdate = true; } }
 const FLU = { p: [0, 1, 2, 3].map(() => new THREE.Vector4()), c: [0, 1, 2, 3].map(() => new THREE.Color()) }; // the blast lights, shared by every smoke system
+export const ADDK = { value: 1 }; // brightness of fire and flashes: a film camera stops down for them
 export class PSys {
   constructor(max, additive) {
     this.max = max; this.n = 0; this.add = additive; this.budget = max;
@@ -1186,7 +1191,7 @@ export class PSys {
     g.setAttribute('iO', this.aO); g.setAttribute('iS', this.aS); g.setAttribute('iC', this.aC); g.setAttribute('iT', this.aT);
     g.instanceCount = 0; this.geo = g;
     this.mat = new THREE.ShaderMaterial({
-      uniforms: Object.assign({ tSD: SOFTU.d, uSRes: SOFTU.res, uSN: SOFTU.n, uSF: SOFTU.f, uFl: { value: FLU.p }, uFlC: { value: FLU.c }, map: { value: tex('atlas') }, sunV: { value: new V3(0, 1, 0) }, sunC: { value: new THREE.Color(1, 1, 1) }, ambC: { value: new THREE.Color(0.5, 0.5, 0.5) } }, fogUniforms()),
+      uniforms: Object.assign({ tSD: SOFTU.d, uSRes: SOFTU.res, uSN: SOFTU.n, uSF: SOFTU.f, uFl: { value: FLU.p }, uFlC: { value: FLU.c }, uK: ADDK, map: { value: tex('atlas') }, sunV: { value: new V3(0, 1, 0) }, sunC: { value: new THREE.Color(1, 1, 1) }, ambC: { value: new THREE.Color(0.5, 0.5, 0.5) } }, fogUniforms()),
       vertexShader: PV, fragmentShader: PF, transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, defines: additive ? { ADD: 1 } : {},
     });
@@ -1230,7 +1235,7 @@ export class PSys {
       const e = 1 - (1 - t) * (1 - t);
       Sa[w * 2] = this.S[w * 2] + (this.S[w * 2 + 1] - this.S[w * 2]) * e; Sa[w * 2 + 1] = this.Ro[w * 2];
       for (let k = 0; k < 3; k++) Ca[w * 4 + k] = this.C0[w * 4 + k] + (this.C1[w * 4 + k] - this.C0[w * 4 + k]) * t;
-      const ta = this.add ? t : t * t; Ca[w * 4 + 3] = (this.C0[w * 4 + 3] + (this.C1[w * 4 + 3] - this.C0[w * 4 + 3]) * ta) * Math.min(1, t * 14);
+      const ta = this.add ? t : t * t; Ca[w * 4 + 3] = (this.C0[w * 4 + 3] + (this.C1[w * 4 + 3] - this.C0[w * 4 + 3]) * ta) * Math.min(1, Math.max(t * 14, life * 0.8)); /* long-lived dust is there within a second, not after a tenth of its life */
       Ta[w] = this.T[w];
       w++;
     }

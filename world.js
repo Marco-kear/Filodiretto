@@ -612,7 +612,7 @@ const VMAT = {};
 const SINKP = [];
 const DIRTY = new Set();
 export function begin() {
-  PROPS = []; BLD = []; SETS = {}; BSETS = {}; CELLS = {}; ANIM = []; SINK = []; FIRES = []; QUEUE = []; SHOCK = []; SINKP.length = 0; DEB = RUB = SCORCH = null; DIRTY.clear();
+  PROPS = []; BLD = []; SETS = {}; BSETS = {}; CELLS = {}; ANIM = []; SINK = []; FIRES = []; QUEUE = []; SHOCK = []; SINKP.length = 0; DEB = RUB = SCORCH = null; CH = null; HEAPS.length = 0; WEAK.length = 0; WEAKP.length = 0; CLOUDS.length = 0; DIRTY.clear();
   FALLC.length = 0;
   STATE.haze = 0; STATE.destroyed = 0; STATE.collapsed = 0; STATE.burning = 0; ADD.clear(); SMK.clear();
   ADD.budget = Q.add; SMK.budget = Q.smoke;
@@ -622,7 +622,7 @@ export function addProp(type, x, y, z, ry = 0, s = 1, o = {}) {
   const sx = o.sx ?? s, sy = o.sy ?? s, sz = o.sz ?? s;
   if (!o.parent && !t.veg && W.H && Math.max(t.size[0] * sx, t.size[2] * sz) > 3.5 && Math.abs(y - W.H(x, z)) < 0.35) { // anything built that stands on sloping ground is dug in to its lowest side
     const r = Math.min(12, Math.max(t.size[0] * sx, t.size[2] * sz) * 0.4); let mn = y; for (const [ox, oz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) mn = Math.min(mn, W.H(x + ox, z + oz)); y = Math.max(mn, y - 2.5); }
-  const p = { t, x, y, z, ry, sx, sy, sz, hp: t.hp * (o.hpMul || 1), st: 0, tint: o.tint ?? (t.tints ? pick(t.tints) : null), parent: o.parent || null, q: new THREE.Quaternion().setFromAxisAngle(UP, ry), char: 0, depot: !!o.depot, idx: -1, tag: o.tag ?? null };
+  const p = { t, x, y, z, ry, sx, sy, sz, hp: t.hp * (o.hpMul || 1), hp0: t.hp * (o.hpMul || 1), st: 0, tint: o.tint ?? (t.tints ? pick(t.tints) : null), parent: o.parent || null, q: new THREE.Quaternion().setFromAxisAngle(UP, ry), char: 0, depot: !!o.depot, idx: -1, tag: o.tag ?? null };
   const hw = (Math.abs(Math.cos(ry)) * t.size[0] * sx + Math.abs(Math.sin(ry)) * t.size[2] * sz) / 2, hd = (Math.abs(Math.sin(ry)) * t.size[0] * sx + Math.abs(Math.cos(ry)) * t.size[2] * sz) / 2;
   const top = t.veg ? sy + (t.veg === 'palm' ? 2.5 * sx : 0.3 * sy) : t.size[1] * sy;
   p.box = { x0: x - hw, x1: x + hw, z0: z - hd, z1: z + hd, y0: y - 0.3, y1: y + top, k: 'p', ref: p };
@@ -763,8 +763,14 @@ export function finalize(group) {
     const m = new THREE.InstancedMesh(geo, mat, Math.round(cap / 5)); m.count = 0; m.frustumCulled = false; m.castShadow = Q.level === 'alta'; m.receiveShadow = true; m.userData = {}; group.add(m); rd.push(m);
   }
   RUBD = { meshes: rd, n: [0, 0, 0, 0, 0] };
+  { // flying chunks: thousands of broken pieces of every size, thrown out by blasts and shed by collapsing buildings, that land, bounce and stay
+    const cap = Q.level === 'alta' ? 16000 : Q.level === 'media' ? 8000 : 3000, mat = new THREE.MeshStandardMaterial({ map: tex('concrete'), roughness: 0.96, flatShading: true });
+    const mesh = new THREE.InstancedMesh(chunkGeo(1, 0.24, 0.62), mat, cap); mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = Q.level === 'alta'; mesh.receiveShadow = true; mesh.userData = {};
+    for (let i = 0; i < cap; i++) { mesh.setMatrixAt(i, ZERO_M); mesh.setColorAt(i, _c.set(0x999999)); } mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); group.add(mesh);
+    CH = { mesh, cap, next: 0, P: new Float32Array(cap * 3), V: new Float32Array(cap * 3), W: new Float32Array(cap * 3), R: new Float32Array(cap * 4), S: new Float32Array(cap * 3), T: new Float32Array(cap), st: new Uint8Array(cap), act: [], budget: 0, k: Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.55 : 0.25 };
+  }
 }
-let RUBD = null;
+let RUBD = null, CH = null; const HEAPS = [];
 // a broken piece of masonry inside the unit box: sheared corners, chipped edges, rough faces. Stretched, turned and tinted it never looks the same twice.
 function chunkGeo(seg, amp, cut) {
   const g = new THREE.BoxGeometry(1, 1, 1, seg, seg, seg).toNonIndexed(), p = g.attributes.position;
@@ -792,6 +798,110 @@ function scatterRubble(x, z, w, d, h, col) {
     M.count = Math.min(M.instanceMatrix.count, Math.max(M.count, i + 1)); M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true;
   }
 }
+
+
+
+/* =================== slow failure: what a blast leaves standing may still come down =================== */
+const WEAK = [], WEAKP = [];
+const storeyThr = (per) => (per <= 2 ? 0.5 : per <= 4 ? 0.45 : 0.4);
+function weakest(b) { // the storey closest to giving way: its strength (damaged walls count less), the margin left, how many storeys it carries
+  const C = b.cells, per = C.nx * C.nz, thr = storeyThr(per); let best = null;
+  for (let j = 0; j < C.ny - 1; j++) { let a = 0; for (let c = 0; c < per; c++) { const id = j * per + c; if (C.alive[id]) a += Math.min(1, 0.3 + C.hp[id]); }
+    let up = 0; for (let c = (j + 1) * per; c < C.alive.length; c++) up += C.alive[c]; if (!up) continue; const m = a / per - thr; if (!best || m < best.m) best = { j, m, up: up / per }; }
+  return best;
+}
+function noteWeak(b) {
+  if (!b.cells || b.st !== 'voxel' || b.blk) return; const w = weakest(b); if (!w) return; const o = b.weak;
+  if (o) { if (w.m > o.m0 - 0.03) return; } /* already cracked: only fresh damage that weakens it further reopens the question */
+  else { let dmg = 0; for (let c = 0; c < b.cells.alive.length; c++) if (b.cells.alive[c] && b.cells.hp[c] < 1) dmg++; if (!dmg && w.m > 0.25) return; }
+  // whether it will still come down, and when: the closer the weakest storey is to its limit, the likelier and the sooner
+  const fire = (b.fires || 0) > 0, pf = clamp(0.8 - w.m * 3.5 + (fire ? 0.15 : 0) + w.up * 0.008, 0.04, 0.88), fail = rnd() < pf;
+  if (o) { const T2 = o.t + rr(4, 14) + Math.max(0, w.m) * rr(40, 120) + (fire ? rr(20, 60) : 0); o.m0 = w.m; /* hit again: it may now be doomed, or doomed sooner */
+    if (fail) { o.T = o.fail ? Math.min(o.T, T2) : T2; o.fail = true; } else if (!o.fail) o.life = Math.max(o.life, o.t + rr(45, 150)); return; }
+  b.weak = { t: 0, tick: rr(0.8, 1.6), fail, T: fail ? rr(4, 14) + w.m * rr(40, 120) + (fire ? rr(20, 60) : 0) : 0, life: rr(45, 150), m0: w.m }; WEAK.push(b);
+}
+function updateWeak(dt) {
+  for (let n = WEAKP.length - 1; n >= 0; n--) { const p = WEAKP[n]; if (p.st >= 2) { WEAKP.splice(n, 1); continue; } p.weakT -= dt;
+    if (p.weakT < 3 && rnd() < dt * 2) { const c = propCenter(p, _v); SMK.spawn({ x: c.x + rr(-1, 1) * p.sx, y: c.y + rr(-0.3, 0.6) * p.sy * p.t.size[1], z: c.z + rr(-1, 1) * p.sz, vx: rr(-0.5, 0.5), vy: rr(-1.5, 0), vz: rr(-0.5, 0.5), life: rr(4, 9), s0: 0.8, s1: rr(3, 5), c0: [0.66, 0.61, 0.53, 0.5], c1: [0.7, 0.66, 0.59, 0], tile: ri(0, 1), drag: 0.6, wind: 1 }); if (FX.creak && rnd() < 0.08) FX.creak(c.clone()); } /* creaking and trickles of dust before it goes */
+    if (p.weakT <= 0) { WEAKP.splice(n, 1); if (p.t.beh === 'topple') topple(p, p.weakFrom, 0.5); else propToDebris(p, p.weakFrom, 0.5); STATE.destroyed++; } }
+  for (let n = WEAK.length - 1; n >= 0; n--) {
+    const b = WEAK[n], w = b.weak; if (!w || !b.cells || b.st !== 'voxel' || b.blk) { WEAK.splice(n, 1); if (b.weak) b.weak = null; continue; }
+    w.t += dt; if ((w.tick -= dt) > 0) continue; w.tick = rr(0.7, 1.5);
+    const C = b.cells, per = C.nx * C.nz, W0 = weakest(b); if (!W0) { WEAK.splice(n, 1); b.weak = null; continue; }
+    const crit = W0.m < 0.12, tk = 1.1; let k;
+    if (w.fail) k = (Math.max(0, W0.m) * 1.6 + 0.12) * tk / Math.max(1.5, w.T - w.t) * rr(0.7, 1.3); /* it is going: the storey loses strength steadily until it gives way */
+    else { k = 0; if (w.t > w.life) { WEAK.splice(n, 1); b.weak = null; continue; } } /* it will stand: only loose pieces and dust still come away from its wounds */
+    // the damaged walls of the weakest storey, and the cells around every hole, crack a little further under their load
+    let lost = 0; const near = camera.position.distanceTo(_cv.set(b.x, b.y + b.h * 0.5, b.z)) < 2400;
+    if (w.fail) for (let c = 0; c < per; c++) { const id = W0.j * per + c; if (C.alive[id] && C.hp[id] >= 1 && rnd() < 0.35) C.hp[id] = 0.99; } /* the cracks spread across the storey */
+    for (let j = Math.max(0, W0.j - 1); j <= Math.min(C.ny - 1, W0.j + 1); j++) for (let c = 0; c < per; c++) { const id = j * per + c; if (!C.alive[id] || C.hp[id] >= 1) continue;
+      C.hp[id] -= k * rr(0.6, 1.4) * (j === W0.j ? 1 : 0.35); const i = c % C.nx, kk = Math.floor(c / C.nx);
+      if (C.hp[id] <= 0) { removeCell(b, id, 'fallDeb', cellCenter(b, i, j, kk, _cc)); lost++; continue; }
+      if (near && rnd() < 0.18) { cellCenter(b, i, j, kk, _cc); const ex = i === 0 ? -1 : i === C.nx - 1 ? 1 : 0, ez = kk === 0 ? -1 : kk === C.nz - 1 ? 1 : 0; if (ex || ez) { const px = _cc.x + ex * C.cw * 0.5, pz = _cc.z + ez * C.cd * 0.5, py = _cc.y + rr(-0.4, 0.4) * C.ch;
+          chunkSize(0.6, _csz, 0); spawnChunk(px, py, pz, ex * rr(0.3, 1.2), rr(-0.5, 0.5), ez * rr(0.3, 1.2), _csz.x, _csz.y, _csz.z, chunkCol(b.col)); /* bits of facade drop off */
+          if (rnd() < 0.5) SMK.spawn({ x: px, y: py, z: pz, vx: ex * rr(0.3, 1), vy: rr(-1.2, 0), vz: ez * rr(0.3, 1), life: rr(5, 12), s0: 0.6, s1: rr(2.5, 4.5), c0: [0.66, 0.61, 0.53, 0.55], c1: [0.7, 0.66, 0.59, 0], tile: ri(0, 1), drag: 0.6, wind: 1 }); } } }
+    if (crit && FX.creak && rnd() < 0.3) FX.creak(new V3(b.x, b.y + C.ch * (W0.j + 0.5), b.z)); /* the groan of a storey about to go */
+    if (lost) { const from = _cv.set(b.x, b.y + C.ch * W0.j, b.z).clone(); const fell = supportCheck(b, from); b.fallLeft = (b.fallLeft || 0) + fell; integrity(b, from); updateRubble(b); }
+  }
+}
+
+/* =================== chunks: the small and middle-sized debris of every collapse =================== */
+const _cq = new THREE.Quaternion(), _cq2 = new THREE.Quaternion(), _ce = new THREE.Euler(), _cp = new V3(), _csz = new V3();
+// one piece: position, velocity, size (metres) and colour
+export function spawnChunk(x, y, z, vx, vy, vz, sx, sy, sz, col) {
+  if (!CH) return; const i = CH.next; CH.next = (CH.next + 1) % CH.cap; const i3 = i * 3, i4 = i * 4;
+  CH.P[i3] = x; CH.P[i3 + 1] = y; CH.P[i3 + 2] = z; CH.V[i3] = vx; CH.V[i3 + 1] = vy; CH.V[i3 + 2] = vz;
+  const spin = clamp(2.2 / (0.25 + Math.max(sx, sy, sz)), 0.6, 12); CH.W[i3] = rr(-spin, spin); CH.W[i3 + 1] = rr(-spin, spin); CH.W[i3 + 2] = rr(-spin, spin);
+  _cq.setFromEuler(_ce.set(rr(0, 6.28), rr(0, 6.28), rr(0, 6.28))); CH.R[i4] = _cq.x; CH.R[i4 + 1] = _cq.y; CH.R[i4 + 2] = _cq.z; CH.R[i4 + 3] = _cq.w;
+  CH.S[i3] = sx; CH.S[i3 + 1] = sy; CH.S[i3 + 2] = sz; CH.T[i] = 0;
+  if (CH.st[i] !== 1) CH.act.push(i); CH.st[i] = 1; if (i + 1 > CH.mesh.count) CH.mesh.count = i + 1;
+  CH.mesh.setColorAt(i, col); dirtyC(CH.mesh, i);
+}
+// a size drawn from a long-tailed spread: a few slabs, more blocks, a great many fragments. `big` scales the largest pieces to the thing that broke
+function chunkSize(big, out, slabby = 0.1) {
+  const u = rnd();
+  if (u < slabby) { const B = Math.min(big, 2.4), L = rr(0.4, 1) * B; return out.set(L * rr(0.6, 1.1), Math.max(0.1, B * rr(0.07, 0.15)), L * rr(0.5, 0.95)); } /* a piece of slab or wall, never more than a couple of metres */
+  if (u < slabby + 0.24) { const L = rr(0.3, 0.95) * Math.min(1.2, big * 0.45); return out.set(L * rr(0.7, 1.3), L * rr(0.5, 1), L * rr(0.7, 1.3)); } /* a block */
+  const L = 0.05 + Math.pow(rnd(), 1.8) * 0.3; return out.set(L * rr(0.6, 1.4), L * rr(0.5, 1.1), L * rr(0.6, 1.4)); /* fragments */
+}
+const _cc2 = new THREE.Color(), _ccg = new THREE.Color(0.56, 0.55, 0.52), _ccr = new THREE.Color(0.55, 0.3, 0.22);
+function chunkCol(col) { return _cc2.copy(col).multiplyScalar(rr(0.62, 1.04)).lerp(rnd() < 0.08 ? _ccr : _ccg, rr(0.1, 0.65)); } /* painted faces, broken concrete, the odd brick */
+// a volume of masonry breaking up: n pieces spread through the box, thrown with velocity v plus a scatter
+function shatter(cx, cy, cz, hx, hy, hz, vx, vy, vz, scat, col, n, big, slabby) {
+  if (!CH) return; n = Math.round(n * CH.k); if (n < 1) return;
+  for (let q = 0; q < n; q++) { chunkSize(big, _csz, slabby);
+    spawnChunk(cx + rr(-hx, hx), cy + rr(-hy, hy), cz + rr(-hz, hz), vx + rr(-scat, scat), vy + rr(-scat * 0.4, scat), vz + rr(-scat, scat), _csz.x, _csz.y, _csz.z, chunkCol(col)); }
+}
+// height of the rubble heaps at a point: a piece lands on the heap, not under it
+function heapAt(x, z) { let h = 0; for (const b of HEAPS) { const rx = (x - b.x) / (b.w * 0.6), rz = (z - b.z) / (b.d * 0.6), r2 = rx * rx + rz * rz; if (r2 < 1) { const hh = (b.hh || 0) * Math.sqrt(1 - r2); if (hh > h) h = hh; } } return h; }
+function updateChunks(dt) {
+  if (CH) CH.budget = Math.round(140 * CH.k);
+  if (!CH || !CH.act.length) return; const A = CH.act, P = CH.P, V = CH.V, Wv = CH.W, R = CH.R, S = CH.S, M = CH.mesh; let lo = 1e9, hi = -1;
+  const drag = Math.exp(-0.06 * dt);
+  for (let n = A.length - 1; n >= 0; n--) {
+    const i = A[n], i3 = i * 3, i4 = i * 4; if (CH.st[i] !== 1) { A[n] = A[A.length - 1]; A.pop(); continue; }
+    CH.T[i] += dt; V[i3 + 1] -= 9.81 * dt; V[i3] *= drag; V[i3 + 2] *= drag;
+    let x = P[i3] + V[i3] * dt, y = P[i3 + 1] + V[i3 + 1] * dt, z = P[i3 + 2] + V[i3 + 2] * dt;
+    const hs = S[i3 + 1] * 0.42; let g = W.H(x, z); const wet = W.hasWater && g < 0;
+    if (wet) { if (y < -0.3) { CH.st[i] = 0; M.setMatrixAt(i, ZERO_M); lo = Math.min(lo, i); hi = Math.max(hi, i); A[n] = A[A.length - 1]; A.pop(); if (rnd() < 0.15) SMK.spawn({ x, y: 0.2, z, vx: 0, vy: rr(1, 3), vz: 0, life: rr(0.6, 1.2), s0: 0.3, s1: 1.5, c0: [0.9, 0.93, 0.96, 0.6], c1: [0.9, 0.93, 0.96, 0], tile: 0, grav: 6 }); continue; } }
+    else if (y < g + 12 && HEAPS.length) g += heapAt(x, z);
+    _cq.set(R[i4], R[i4 + 1], R[i4 + 2], R[i4 + 3]);
+    if (!wet && y - hs <= g) { // touching down: a dull bounce, friction, then rest
+      y = g + hs; const vy = V[i3 + 1];
+      if (vy < -2.2 && CH.T[i] < 9) { V[i3 + 1] = -vy * rr(0.12, 0.3); V[i3] *= 0.55; V[i3 + 2] *= 0.55; Wv[i3] *= 0.5; Wv[i3 + 1] *= 0.5; Wv[i3 + 2] *= 0.5;
+        if (S[i3] > 0.5 && rnd() < 0.5) SMK.spawn({ x, y: g + 0.3, z, vx: rr(-1.5, 1.5), vy: rr(0.3, 1.2), vz: rr(-1.5, 1.5), life: rr(5, 12), s0: S[i3], s1: S[i3] * rr(3, 5), c0: [0.62, 0.57, 0.49, 0.45], c1: [0.68, 0.63, 0.55, 0], tile: ri(0, 1), drag: 0.8, wind: 0.8 }); }
+      else { // settles: turned to lie on a broad face, and stays
+        const ny = 2 * (_cq.x * _cq.y + _cq.w * _cq.z), up = Math.abs(ny); CH.st[i] = 2; V[i3] = V[i3 + 1] = V[i3 + 2] = 0;
+        if (S[i3 + 1] < Math.min(S[i3], S[i3 + 2]) * 0.6) { _cq.setFromEuler(_ce.set(rr(-0.25, 0.25), rr(0, 6.28), rr(-0.25, 0.25))); } else if (up < 0.5) _cq.multiply(_cq2.setFromEuler(_ce.set(rr(-0.4, 0.4), 0, rr(-0.4, 0.4))));
+        y = g + hs * 0.8; A[n] = A[A.length - 1]; A.pop(); }
+    } else { _cq.multiply(_cq2.setFromEuler(_ce.set(Wv[i3] * dt, Wv[i3 + 1] * dt, Wv[i3 + 2] * dt))); }
+    P[i3] = x; P[i3 + 1] = y; P[i3 + 2] = z; R[i4] = _cq.x; R[i4 + 1] = _cq.y; R[i4 + 2] = _cq.z; R[i4 + 3] = _cq.w;
+    _m.compose(_cp.set(x, y, z), _cq, _s.set(S[i3], S[i3 + 1], S[i3 + 2])); M.setMatrixAt(i, _m); if (i < lo) lo = i; if (i > hi) hi = i;
+  }
+  if (hi >= 0) { const a = M.instanceMatrix; a.clearUpdateRanges(); a.addUpdateRange(lo * 16, (hi - lo + 1) * 16); a.needsUpdate = true; }
+}
+export function chunkMesh() { return CH ? CH.mesh : null; }
+export function chunkStats() { return CH ? { live: CH.act.length, used: CH.mesh.count, cap: CH.cap } : null; }
 
 /* =================== debris rigid bodies =================== */
 const _R = new THREE.Matrix3(), _r = new V3(), _vc = new V3(), _t = new V3(), _ii = new V3(), _wn = new V3();
@@ -999,9 +1109,11 @@ function hideBuildingInstance(b) { const S = BSETS[b.kind]; S.mesh.setMatrixAt(b
 function hideParapet(b) { hideDetail(b, false); hideDetail(b, true); if (b.pidx >= 0) { const S = BSETS[b.kind]; S.pmesh.setMatrixAt(b.pidx, ZERO_M); dirty(S.pmesh, b.pidx); b.pidx = -1; } }
 function voxelize(b) {
   if (b.cells) return true;
-  const nx = Math.max(1, Math.round(b.w / 4)), nz = Math.max(1, Math.round(b.d / 4)), ny = b.floors, n = nx * ny * nz;
-  const pool = cellsPool(b.kind); if (pool.free.length < n || n > 700) return false;
-  const C = { nx, ny, nz, cw: b.w / nx, ch: b.h / ny, cd: b.d / nz, alive: new Uint8Array(n).fill(1), inst: new Int32Array(n), left: n };
+  let ny = b.floors; if (ny > 40) ny = Math.ceil(ny / Math.ceil(ny / 40)); /* very tall towers: a cell spans two or three storeys */
+  const per = 960 / ny, cs = (b.w / 4) * (b.d / 4) > per ? Math.sqrt(b.w * b.d / per) : 4; /* big footprints: larger cells rather than no cells at all */
+  const nx = Math.max(1, Math.round(b.w / cs)), nz = Math.max(1, Math.round(b.d / cs)), n = nx * ny * nz;
+  const pool = cellsPool(b.kind); if (pool.free.length < n || n > 1150) return false;
+  const C = { nx, ny, nz, cw: b.w / nx, ch: b.h / ny, cd: b.d / nz, alive: new Uint8Array(n).fill(1), inst: new Int32Array(n), left: n, hp: new Float32Array(n).fill(1) };
   const aB = pool.mesh.userData.aBase, aS = pool.mesh.userData.aStyle;
   for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
     const id = (j * nz + k) * nx + i, ii = pool.free.pop(); C.inst[id] = ii;
@@ -1030,7 +1142,8 @@ function removeCell(b, id, mode, from, power = 1) {
   const near = camera.position.distanceTo(_cc) < 2600;
   if (mode === 'blast') {
     _v.copy(_cc).sub(from); const dist = _v.length() + 0.5; _v.normalize();
-    const n = near ? ri(3, 6) : 1;
+    if (near) { const sp0 = clamp(55 / dist, 4, 30) * power; shatter(_cc.x, _cc.y, _cc.z, C.cw * 0.4, C.ch * 0.4, C.cd * 0.4, _v.x * sp0 * 0.8, _v.y * sp0 * 0.8 + 3, _v.z * sp0 * 0.8, sp0 * 0.55 + 2, b.col, clamp(C.cw * C.ch * C.cd * 0.55, 14, 46), Math.max(C.cw, C.cd) * 0.6, 0.035); }
+    const n = near ? ri(2, 4) : 1;
     for (let q = 0; q < n; q++) {
       const hs = _v2.set(C.cw * rr(0.12, 0.3), C.ch * rr(0.1, 0.25), C.cd * rr(0.12, 0.3));
       const sp = clamp(55 / dist, 4, 30) * power * rr(0.5, 1.2);
@@ -1043,6 +1156,27 @@ function removeCell(b, id, mode, from, power = 1) {
     } else b.rubble += C.cw * C.ch * C.cd;
   }
   if (rnd() < 0.35) dustPuff(_cc, Math.max(C.cw, C.cd) * 0.5);
+}
+// a blast that does not bring the cell down: its face is blown in and chunks and dust are thrown out of the hole
+function spallCell(b, id, i, j, k, p, dmg) {
+  const C = b.cells, pool = CELLS[b.kind], ii = C.inst[id], aD = pool.mesh.userData.aDmg.array, u = pool.mesh.userData;
+  aD[ii] = Math.min(1, aD[ii] + dmg * 0.9); if (u.a0 === undefined || u.a0 > ii) u.a0 = ii; if (u.a1 === undefined || u.a1 < ii) u.a1 = ii; DIRTY.add(pool.mesh);
+  if (camera.position.distanceTo(cellCenter(b, i, j, k, _cc)) > 2600) return;
+  // the point on the cell's surface nearest the blast, and the way out of it
+  const hx = clamp(p.x, _cc.x - C.cw / 2, _cc.x + C.cw / 2), hy = clamp(p.y, _cc.y - C.ch / 2, _cc.y + C.ch / 2), hz = clamp(p.z, _cc.z - C.cd / 2, _cc.z + C.cd / 2);
+  _v.set(p.x - _cc.x, 0, p.z - _cc.z); if (_v.lengthSq() < 0.01) _v.set(rr(-1, 1), 0, rr(-1, 1)); _v.normalize();
+  const sp = 3 + dmg * 9, big = clamp(Math.sqrt(dmg) * 2.2, 0.4, 1.6);
+  shatter(hx, hy, hz, 0.6, 0.6, 0.6, _v.x * sp, sp * 0.35, _v.z * sp, sp * 0.6, b.col, clamp(dmg * 26, 4, 22), big, 0.04);
+  for (let q = 0; q < 2; q++) SMK.spawn({ x: hx, y: hy, z: hz, vx: _v.x * rr(2, 5), vy: rr(0.3, 1.5), vz: _v.z * rr(2, 5), life: rr(8, 20), s0: 1.2, s1: rr(4, 7), c0: [0.64, 0.6, 0.53, 0.6], c1: [0.7, 0.66, 0.59, 0], tile: ri(0, 1), drag: 0.7, wind: 1 });
+}
+// a building too big or too far to be broken into cells: the blast leaves its mark and its debris, and nothing more
+function surfaceHit(b, p, r, power) {
+  if (b.st !== 'intact' && b.st !== 'voxel') return; STATE.destroyed++;
+  if (camera.position.distanceTo(p) > 2600) return;
+  const hx = clamp(p.x, b.x - b.w / 2, b.x + b.w / 2), hy = clamp(p.y, b.y, b.y + b.h), hz = clamp(p.z, b.z - b.d / 2, b.z + b.d / 2);
+  _v.set(p.x - b.x, 0, p.z - b.z).normalize(); const sp = 4 + power * r * 1.5;
+  shatter(hx, hy, hz, r * 0.3, r * 0.3, r * 0.3, _v.x * sp, sp * 0.3, _v.z * sp, sp * 0.6, b.col, clamp(r * power * 6, 8, 40), clamp(r * 0.35, 0.5, 2), 0.05);
+  dustPuff(_cc.set(hx, hy, hz), r * 0.8);
 }
 function damageAround(b, i, j, k, amt) {
   const C = b.cells, pool = CELLS[b.kind], aD = pool.mesh.userData.aDmg.array, u = pool.mesh.userData;
@@ -1059,22 +1193,54 @@ function startFall(b, id, from) {
   const C = b.cells, i = id % C.nx, k = Math.floor(id / C.nx) % C.nz, j = Math.floor(id / (C.nx * C.nz));
   const near = camera.position.distanceTo(cellCenter(b, i, j, k, _cc)) < 2600;
   const T0 = b.tilt || null, h = j / Math.max(1, C.ny - 1);
-  FALLC.push({ b, inst: C.inst[id], p: new V3(_cc.x, b.y + C.ch * j, _cc.z), v: new V3(T0 ? T0.x * h * rr(2, 6) : rr(-0.6, 0.6), rr(-0.5, 0), T0 ? T0.z * h * rr(2, 6) : rr(-0.6, 0.6)), q: new THREE.Quaternion(), w: new V3(rr(-0.25, 0.25), rr(-0.1, 0.1), rr(-0.25, 0.25)).add(T0 ? _t.set(T0.z, 0, -T0.x).multiplyScalar(0.45 * h) : _t.set(0, 0, 0)),
-    delay: (b.fallBase !== undefined ? Math.max(0, j - b.fallBase) * 0.03 : 0) + rr(0, 0.04), g: b.fallG || 9.81, s: new V3(C.cw, C.ch, C.cd), near, j });
+  if (b.blk && j >= b.blk.base) { const p0 = new V3(_cc.x, b.y + C.ch * j, _cc.z); FALLC.push({ b, inst: C.inst[id], p: p0, prev: p0.clone(), off: p0.clone().sub(b.blk.pivot), v: new V3(), s: new V3(C.cw, C.ch, C.cd), near, j, ext: i === 0 || k === 0 || i === C.nx - 1 || k === C.nz - 1, rigid: true, delay: 0 }); return; }
+  FALLC.push({ b, inst: C.inst[id], p: new V3(_cc.x, b.y + C.ch * j, _cc.z), v: new V3(T0 ? T0.x * h * rr(2, 6) : rr(-0.22, 0.22), rr(-0.5, 0), T0 ? T0.z * h * rr(2, 6) : rr(-0.22, 0.22)), q: new THREE.Quaternion(), w: new V3(rr(-0.07, 0.07), rr(-0.03, 0.03), rr(-0.07, 0.07)).add(T0 ? _t.set(T0.z, 0, -T0.x).multiplyScalar(0.45 * h) : _t.set(0, 0, 0)),
+    delay: (b.fallBase !== undefined ? Math.max(0, j - b.fallBase) * 0.006 : 0) + rr(0, 0.05), g: b.fallG || 9.81, s: new V3(C.cw, C.ch, C.cd), near, j, ext: i === 0 || k === 0 || i === C.nx - 1 || k === C.nz - 1 });
 }
-const _fq = new THREE.Quaternion(), _fe = new THREE.Euler();
+const _fq = new THREE.Quaternion(), _fe = new THREE.Euler(); let FFRAME = 0;
+// a building coming down as a whole: the part above the failure drops as one block, leaning a little, and the storeys under it are crushed one after another
+function startBlock(b, base, from) {
+  const C = b.cells, y0 = b.y + C.ch * base; let T = b.tilt ? b.tilt.clone().setY(0) : null; const lean = !!T; if (!T || T.lengthSq() < 1e-4) { const a = rr(0, 6.283); T = new V3(Math.cos(a), 0, Math.sin(a)); } T.normalize();
+  b.blk = { t: 0, g: rr(7.4, 8.8), pivot: new V3(b.x + T.x * b.w * 0.5, y0, b.z + T.z * b.d * 0.5), axis: new V3(T.z, 0, -T.x), alpha: lean ? rr(0.07, 0.15) : rr(0.008, 0.03), theta: 0, d: 0, q: new THREE.Quaternion(), next: base - 1, base, frame: -1 };
+  bigCloud(b, Math.max(1, Math.sqrt(2 * Math.max(3, base * (b.cells ? b.cells.ch : 3)) / 8))); /* dust rolls out once the first floors hit the ground */
+  // whatever stands on top of it (penthouse, upper tower, roof shack) goes down with it, leaning the same way, instead of hanging in the air
+  if (b.kids) { const fp = from ? from.clone() : new V3(b.x, b.y, b.z); for (const kb of b.kids) if (kb.st === 'intact' || kb.st === 'voxel') { kb.tilt = T.clone(); QUEUE.push({ t: rr(0.02, 0.12), fn: () => { if (kb.st !== 'intact' && kb.st !== 'voxel') return; if (kb.cells || voxelize(kb)) collapseAll(kb, fp); else cheapCollapse(kb, fp); } }); } }
+}
+function stepBlock(b, dt) {
+  const B = b.blk, C = b.cells; if (B.frame === FFRAME) return; B.frame = FFRAME; B.t += dt; B.d = 0.5 * B.g * B.t * B.t; B.theta = Math.min(0.7, 0.5 * B.alpha * B.t * B.t); B.q.setFromAxisAngle(B.axis, B.theta);
+  while (C && B.next >= 0 && B.d >= (B.base - 1 - B.next) * C.ch) { crushRow(b, B.next); B.next--; } /* the block reaches the next storey down and crushes it */
+}
+function crushRow(b, j) {
+  const C = b.cells, per = C.nx * C.nz, pool = CELLS[b.kind]; let n = 0; const near = camera.position.distanceTo(_cv.set(b.x, b.y + C.ch * j, b.z)) < 2600;
+  for (let c = j * per; c < (j + 1) * per; c++) { if (!C.alive[c]) continue; C.alive[c] = 0; C.left--; pool.mesh.setMatrixAt(C.inst[c], ZERO_M); dirty(pool.mesh, C.inst[c]); pool.free.push(C.inst[c]); n++;
+    const i = c % C.nx, k = Math.floor(c / C.nx) % C.nz, ext = i === 0 || k === 0 || i === C.nx - 1 || k === C.nz - 1; if (!near) continue; cellCenter(b, i, j, k, _cc); _v.set(_cc.x - b.x, 0, _cc.z - b.z); if (_v.lengthSq() < 0.01) _v.set(1, 0, 0); _v.normalize();
+    shatter(_cc.x, _cc.y, _cc.z, C.cw * 0.45, C.ch * 0.4, C.cd * 0.45, _v.x * (ext ? rr(3, 8) : 1), rr(-2, 2), _v.z * (ext ? rr(3, 8) : 1), 3, b.col, clamp(C.cw * C.ch * C.cd * 0.35, 8, 30), Math.max(C.cw, C.cd) * 0.55, ext ? 0.08 : 0.04);
+    if (ext && rnd() < 0.5) SMK.spawn({ x: _cc.x + _v.x * C.cw * 0.5, y: _cc.y, z: _cc.z + _v.z * C.cd * 0.5, vx: _v.x * rr(9, 18), vy: rr(-0.5, 1.5), vz: _v.z * rr(9, 18), life: rr(12, 30), s0: C.ch * 0.5, s1: C.ch * rr(2, 3.4), c0: [0.66, 0.61, 0.53, 0.8], c1: [0.72, 0.67, 0.59, 0], tile: ri(0, 1), drag: 0.8, wind: 1 }); }
+  if (b.cloud && n && near && SMK.free() > 600) { /* each storey the tower crushes blows a skirt of dust out of every side */
+    const y = b.y + C.ch * (j + 0.5), m = Math.round(clamp(Math.sqrt(b.w * b.d) / 6, 4, 12) * (Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.6 : 0.35));
+    for (let s = 0; s < m; s++) { const a = s / m * 6.283 + rr(-0.3, 0.3), ex = Math.cos(a), ez = Math.sin(a), rx = b.w * 0.5, rz = b.d * 0.5, t = 1 / Math.max(Math.abs(ex) / rx, Math.abs(ez) / rz), sp = rr(10, 24), cc = rr(0.58, 0.68);
+      SMK.spawn({ x: b.x + ex * t, y: y + rr(-1, 1) * C.ch, z: b.z + ez * t, vx: ex * sp, vy: rr(-2.5, 1), vz: ez * sp, drag: 0.55, life: rr(50, 110), s0: C.ch * rr(1.5, 2.5), s1: C.ch * rr(6, 11), c0: [cc, cc * 0.98, cc * 0.93, 0.8], c1: [cc * 1.08, cc * 1.06, cc, 0], tile: ri(0, 1), wind: 0.4 }); }
+  }
+  b.rubble += n * C.cw * C.ch * C.cd * 0.3; b.pile = clamp(b.rubble / (b.w * b.d) * 1.4, 0, 6); if (C.left / (per * C.ny) < 0.25 && b.st !== 'gone') { b.st = 'gone'; b.box.dead = true; STATE.collapsed++; hideParapet(b); if (FX.onCollapse) FX.onCollapse(b); }
+}
 function updateFalling(dt) {
-  if (!FALLC.length) return;
+  if (!FALLC.length) return; FFRAME++;
   for (let n = FALLC.length - 1; n >= 0; n--) {
     const f = FALLC[n]; if ((f.delay -= dt) > 0) continue;
     const b = f.b, pool = CELLS[b.kind];
-    f.v.y -= f.g * dt; f.p.addScaledVector(f.v, dt);
-    _fe.set(f.w.x * dt, f.w.y * dt, f.w.z * dt); f.q.multiply(_fq.setFromEuler(_fe));
+    if (f.rigid) { stepBlock(b, dt); const B = b.blk; f.prev.copy(f.p); f.p.copy(f.off).applyQuaternion(B.q).add(B.pivot); f.p.y -= B.d; f.v.copy(f.p).sub(f.prev).divideScalar(Math.max(dt, 1e-4)); f.q = B.q; }
+    else { f.v.y -= f.g * dt; f.p.addScaledVector(f.v, dt);
+    _fe.set(f.w.x * dt, f.w.y * dt, f.w.z * dt); f.q.multiply(_fq.setFromEuler(_fe)); }
+    if (f.near && f.ext && CH && CH.budget > 0 && rnd() < dt * 3.2 * CH.k) { CH.budget--; const fx = rr(-0.5, 0.5), fz = rr(-0.5, 0.5); _v.set(f.p.x - b.x, 0, f.p.z - b.z).normalize(); chunkSize(Math.max(f.s.x, f.s.z) * 0.5, _csz, 0.08); spawnChunk(f.p.x + fx * f.s.x + _v.x * f.s.x * 0.5, f.p.y + rr(0, f.s.y), f.p.z + fz * f.s.z + _v.z * f.s.z * 0.5, f.v.x + _v.x * rr(0.5, 2.5), f.v.y + rr(-0.5, 1), f.v.z + _v.z * rr(0.5, 2.5), _csz.x, _csz.y, _csz.z, chunkCol(b.col)); }
     const floorY = W.H(f.p.x, f.p.z) + (b.pile || 0) * 0.6 - 0.4;
     if (f.p.y <= floorY) {
       pool.mesh.setMatrixAt(f.inst, ZERO_M); dirty(pool.mesh, f.inst); pool.free.push(f.inst);
       b.rubble += f.s.x * f.s.y * f.s.z * 0.35; b.pile = clamp(b.rubble / (b.w * b.d) * 1.4, 0, 6);
       if (f.near) {
+        { _v.set(f.p.x - b.x, 0, f.p.z - b.z); if (_v.lengthSq() < 0.01) _v.set(rr(-1, 1), 0, rr(-1, 1)); _v.normalize(); const out = f.ext ? rr(2, 6) : rr(0.5, 2), vol = f.s.x * f.s.y * f.s.z;
+          shatter(f.p.x, floorY + f.s.y * 0.35, f.p.z, f.s.x * 0.45, f.s.y * 0.3, f.s.z * 0.45, f.v.x * 0.4 + _v.x * out, rr(1.5, 4.5), f.v.z * 0.4 + _v.z * out, 3.2, b.col, clamp(vol * 0.5, 12, 48), Math.max(f.s.x, f.s.z) * 0.6, f.ext ? 0.09 : 0.05);
+          if (f.ext && rnd() < 0.3) SMK.spawn({ x: f.p.x + _v.x * f.s.x * 0.5, y: floorY + f.s.y * rr(0.3, 0.9), z: f.p.z + _v.z * f.s.z * 0.5, vx: _v.x * rr(7, 15), vy: rr(0, 2), vz: _v.z * rr(7, 15), life: rr(12, 30), s0: f.s.y * 0.5, s1: f.s.y * rr(2, 3.2), c0: [0.66, 0.61, 0.53, 0.75], c1: [0.72, 0.67, 0.59, 0], tile: ri(0, 1), drag: 0.7, wind: 1 }); } /* the floors being crushed blow their dust out of the windows */
+        if ((b.landN = (b.landN || 0) + 1) % 14 === 0) updateRubble(b); /* the heap grows as the storeys come down */
         if (rnd() < 0.22 && DEB.bodies.length < Q.debris - 6) { const dcol = _c.copy(b.col).multiplyScalar(0.78); for (let q = 0; q < 2; q++) spawnDebris(_v3.set(f.p.x + rr(-1, 1), floorY + 1, f.p.z + rr(-1, 1)), _v2.set(f.s.x * rr(0.12, 0.3), f.s.y * rr(0.08, 0.2), f.s.z * rr(0.12, 0.3)), _t.set(f.v.x + rr(-4, 4), rr(1, 4), f.v.z + rr(-4, 4)), _wn.set(rr(-5, 5), rr(-5, 5), rr(-5, 5)), dcol); }
         if (rnd() < 0.3) SMK.spawn({ x: f.p.x, y: floorY + 1, z: f.p.z, vx: rr(-6, 6), vy: rr(0.5, 3), vz: rr(-6, 6), life: rr(20, 60), s0: Math.max(f.s.x, f.s.z) * 1.2, s1: Math.max(f.s.x, f.s.z) * rr(3, 5), c0: [0.62, 0.57, 0.49, 0.75], c1: [0.68, 0.63, 0.55, 0], tile: ri(0, 1), drag: 0.6, wind: 1 });
       }
@@ -1087,25 +1253,41 @@ function updateFalling(dt) {
 }
 // structural integrity: weak storeys bring down everything above them; heavy damage brings down the whole building
 function integrity(b, from) {
-  const C = b.cells, per = C.nx * C.nz, total = per * C.ny; if (!C.left) return;
+  const C = b.cells, per = C.nx * C.nz, total = per * C.ny; if (C.left / total < 0.25 && b.st === 'voxel' && !b.blk) { markGone(b, from); return; } if (!C.left) return;
   let weak = -1, above = 0, cx = 0, cz = 0, n0 = 0;
   for (let j = 0; j < C.ny; j++) {
-    let a = 0; for (let c = 0; c < per; c++) if (C.alive[j * per + c]) { a++; if (j === 0) { cx += c % C.nx; cz += Math.floor(c / C.nx); n0++; } }
-    if (weak < 0 && a / per < (per <= 2 ? 0.5 : per <= 4 ? 0.55 : 0.45) && j < C.ny - 1) { let up = 0; for (let c = (j + 1) * per; c < total; c++) up += C.alive[c]; if (up > 0) { weak = j; above = up; } }
+    let a = 0; for (let c = 0; c < per; c++) if (C.alive[j * per + c]) { a += C.hp ? Math.min(1, 0.3 + C.hp[j * per + c]) : 1; if (j === 0) { cx += c % C.nx; cz += Math.floor(c / C.nx); n0++; } } /* badly damaged walls carry less: repeated hits weaken a storey */
+    if (weak < 0 && a / per < (per <= 2 ? 0.5 : per <= 4 ? 0.45 : 0.4) && j < C.ny - 1) { /* a storey gives way only when most of its walls are gone */ let up = 0; for (let c = (j + 1) * per; c < total; c++) up += C.alive[c]; if (up > 0) { weak = j; above = up; } }
   }
   const lostFrac = 1 - C.left / total;
   if (n0 && per > 2) { const ox = cx / n0 - (C.nx - 1) / 2, oz = cz / n0 - (C.nz - 1) / 2, off = Math.hypot(ox / C.nx, oz / C.nz); if (off > 0.18) b.tilt = new V3(-ox, 0, -oz).normalize(); }
-  if (lostFrac > 0.42 || (weak >= 0 && weak <= 1 && above > per)) { QUEUE.push({ t: rr(0.3, 1.2), fn: () => collapseAll(b, from, weak >= 0 ? weak : 0) }); return; }
+  b.why = 'integrity lost ' + lostFrac.toFixed(2) + ' weak ' + weak + ' t' + (b.weak ? b.weak.t.toFixed(1) : '-');
+  if (lostFrac > 0.5 || (weak >= 0 && weak <= 1 && above > per)) { QUEUE.push({ t: rr(0.3, 1.2), fn: () => collapseAll(b, from, weak >= 0 ? weak : 0) }); return; }
   if (weak >= 0) QUEUE.push({ t: rr(0.25, 0.9), fn: () => collapseFrom(b, from, weak) });
 }
+function markGone(b, from) { // blown away all at once: what little is left is rubble
+  bigCloud(b, 0.3); const C = b.cells; b.st = 'gone'; b.box.dead = true; STATE.collapsed++; hideParapet(b); if (b.roof) for (const pr of b.roof) if (pr.st < 2) propToDebris(pr, from, 0.3);
+  if (C) for (let c = 0; c < C.alive.length; c++) if (C.alive[c]) removeCell(b, c, 'fallDeb', from);
+  if (b.kids) for (const kb of b.kids) QUEUE.push({ t: rr(0.05, 0.4), fn: () => (kb.cells ? collapseAll(kb, from) : cheapCollapse(kb, from)) });
+  if (FX.onCollapse) FX.onCollapse(b); updateRubble(b);
+}
 function collapseFrom(b, from, j0) {
-  if (!b.cells || b.st !== 'voxel') return; const C = b.cells, per = C.nx * C.nz; b.fallBase = j0; b.fallG = rr(5.5, 7.5); let n = 0;
+  if (!b.cells || b.st !== 'voxel' || b.blk) return; const C = b.cells, per = C.nx * C.nz; b.fallBase = j0; b.fallG = rr(7.2, 8.6); let n = 0; peelFacade(b, j0); startBlock(b, j0, from); dustSurge(b, Math.sqrt(2 * Math.max(4, b.h) / 8) * 0.8);
   creak(b);
   for (let c = j0 * per; c < C.alive.length; c++) if (C.alive[c]) { removeCell(b, c, 'fall', from); n++; }
   b.fallLeft = (b.fallLeft || 0) + n; hideParapet(b);
   if (b.roof) for (const pr of b.roof) if (pr.st < 2) propToDebris(pr, from, 0.3);
-  if (C.left / (per * C.ny) < 0.25) { b.st = 'gone'; b.box.dead = true; STATE.collapsed++; }
+  if (C.left / (per * C.ny) < 0.25) { b.st = 'gone'; b.box.dead = true; STATE.collapsed++; if (FX.onCollapse) FX.onCollapse(b); }
   QUEUE.push({ t: 1.2, fn: () => bigDust(_cv.set(b.x, b.y + 3, b.z), Math.max(b.w, b.d) * 1.2) });
+}
+function peelFacade(b, j0) {
+  const C = b.cells; if (!CH || camera.position.distanceTo(_cv.set(b.x, b.y + b.h * 0.5, b.z)) > 2400) return; let n = 0; const lim = Math.round(90 * CH.k);
+  for (let j = j0; j < C.ny && n < lim; j++) for (let k = 0; k < C.nz && n < lim; k++) for (let i = 0; i < C.nx && n < lim; i++) {
+    const ex = i === 0 ? -1 : i === C.nx - 1 ? 1 : 0, ez = k === 0 ? -1 : k === C.nz - 1 ? 1 : 0; if (!ex && !ez) continue; if (!C.alive[(j * C.nz + k) * C.nx + i] || rnd() > 0.1) continue;
+    cellCenter(b, i, j, k, _cc); const ax = ex && (!ez || rnd() < 0.5), sx = ax ? rr(0.2, 0.35) : Math.min(2.6, C.cw * rr(0.3, 0.6)), sz = ax ? Math.min(2.6, C.cd * rr(0.3, 0.6)) : rr(0.2, 0.35), sy = C.ch * rr(0.35, 0.7), out = rr(1, 3.5);
+    const px = _cc.x + (ax ? ex * C.cw * 0.5 : rr(-0.3, 0.3) * C.cw), pz = _cc.z + (ax ? rr(-0.3, 0.3) * C.cd : ez * C.cd * 0.5);
+    spawnChunk(px, _cc.y + rr(-0.2, 0.2) * C.ch, pz, (ax ? ex : 0) * out, rr(-0.5, 0.5), (ax ? 0 : ez) * out, sx, sy, sz, _c.copy(b.col).multiplyScalar(rr(0.8, 1.02))); n++;
+  }
 }
 function creak(b) { if (FX.creak) FX.creak(new V3(b.x, b.y + b.h * 0.5, b.z)); for (let q = 0; q < 6; q++) SMK.spawn({ x: b.x + rr(-0.5, 0.5) * b.w, y: b.y + rr(0.2, 0.9) * b.h, z: b.z + rr(-0.5, 0.5) * b.d, vx: rr(-1, 1), vy: rr(-2, 0), vz: rr(-1, 1), life: rr(4, 9), s0: 2, s1: rr(6, 10), c0: [0.66, 0.61, 0.53, 0.6], c1: [0.7, 0.65, 0.57, 0], tile: ri(0, 1), drag: 0.6, grav: 1.5, wind: 1 }); }
 function supportCheck(b, from) {
@@ -1119,33 +1301,38 @@ function supportCheck(b, from) {
       if (n >= 2 || (n === 1 && pass === 2 && rnd() < 0.35)) sup[c] = 1;
     }
   }
+  const per = nx * nz; let jmin = ny, cnt = 0; for (let c = 0; c < sup.length; c++) if (C.alive[c] && !sup[c]) { cnt++; jmin = Math.min(jmin, Math.floor(c / per)); }
+  if (cnt > Math.max(2 * per, 6) && !b.blk) { b.why = 'support ' + cnt + ' t' + (b.weak ? b.weak.t.toFixed(1) : '-'); startBlock(b, jmin, from); creak(b); peelFacade(b, jmin); dustSurge(b, Math.sqrt(2 * Math.max(4, (ny - jmin) * C.ch) / 8) * 0.8); } /* a big part has lost its footing: it comes down as one block, not as a rain of loose boxes */
   for (let c = 0; c < sup.length; c++) if (C.alive[c] && !sup[c]) { removeCell(b, c, 'fall', from); fell++; }
+  if (b.blk && C.left / (per * ny) < 0.25 && b.st !== 'gone') { b.st = 'gone'; b.box.dead = true; STATE.collapsed++; hideParapet(b); if (b.roof) for (const pr of b.roof) if (pr.st < 2) propToDebris(pr, from, 0.3); if (FX.onCollapse) FX.onCollapse(b); QUEUE.push({ t: 0.8 + ny * 0.1, fn: () => bigDust(_cv.set(b.x, b.y + 3, b.z), Math.max(b.w, b.d) * 1.4) }); }
   return fell;
 }
 const _cv = new V3();
 function carve(b, p, r, power = 1) {
   if (b.st === 'sinking' || b.st === 'gone') return;
   const far = camera.position.distanceTo(_cv.set(b.x, b.y, b.z)) > 3200;
-  if (far || !voxelize(b)) { if (r > 3) cheapCollapse(b, p); return; }
-  const C = b.cells; let removed = 0;
+  if (far || !voxelize(b)) { if (r > Math.max(6, 0.3 * Math.min(b.w, b.d)) || (r > 3 && Math.max(b.w, b.d) < 12)) cheapCollapse(b, p); else surfaceHit(b, p, r, power); return; } /* a whole building does not come down for a hole in one wall */
+  const C = b.cells, s3 = Math.cbrt(C.cw * C.ch * C.cd); let removed = 0, hurt = 0;
   for (let j = 0; j < C.ny; j++) for (let k = 0; k < C.nz; k++) for (let i = 0; i < C.nx; i++) {
     const id = (j * C.nz + k) * C.nx + i; if (!C.alive[id]) continue;
     cellCenter(b, i, j, k, _cc);
-    const dx = Math.max(Math.abs(p.x - _cc.x) - C.cw / 2, 0), dy = Math.max(Math.abs(p.y - _cc.y) - C.ch / 2, 0), dz = Math.max(Math.abs(p.z - _cc.z) - C.cd / 2, 0);
-    if (dx * dx + dy * dy + dz * dz < r * r) { removeCell(b, id, 'blast', p, power); removed++; }
+    const dx = Math.max(Math.abs(p.x - _cc.x) - C.cw / 2, 0), dy = Math.max(Math.abs(p.y - _cc.y) - C.ch / 2, 0), dz = Math.max(Math.abs(p.z - _cc.z) - C.cd / 2, 0), d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < r * r) { const kk = 1 - Math.sqrt(d2) / r, dmg = power * (r / s3) ** 2 * (0.35 + 0.65 * kk); C.hp[id] -= dmg;
+      if (C.hp[id] <= 0) { removeCell(b, id, 'blast', p, power); removed++; } else { spallCell(b, id, i, j, k, p, dmg); hurt++; } }
   }
-  if (!removed) return;
+  if (!removed) { if (hurt) { STATE.destroyed++; noteWeak(b); } return; }
   STATE.destroyed++; if (FX.onCellsLost) FX.onCellsLost(b, removed / (C.nx * C.ny * C.nz));
   const fell = supportCheck(b, p);
   b.fallLeft = (b.fallLeft || 0) + fell;
-  integrity(b, p);
+  integrity(b, p); noteWeak(b);
   if (fell + removed > 6) { b.rubble += (fell + removed) * C.cw * C.ch * C.cd * 0.3; bigDust(_cv.set(b.x, b.y + 2, b.z), Math.max(b.w, b.d)); }
   updateRubble(b);
 }
 function collapseAll(b, p, base = 0) {
-  if (!b.cells || b.st !== 'voxel') return;
-  const C = b.cells; let n = 0; b.fallBase = base; b.fallG = rr(5.5, 7.5); creak(b); dustSurge(b, Math.sqrt(2 * Math.max(4, C.ny * C.ch - base * C.ch) / b.fallG) * 0.75);
+  if (!b.cells || b.st !== 'voxel' || b.blk) return; /* already coming down: the falling block will crush what is left */
+  const C = b.cells; let n = 0; b.fallBase = base; b.fallG = rr(7.2, 8.6); creak(b); peelFacade(b, base); dustSurge(b, Math.sqrt(2 * Math.max(4, C.ny * C.ch - base * C.ch) / b.fallG) * 0.75);
   if (!b.tilt && rnd() < 0.5) { _v.set(b.x - p.x, 0, b.z - p.z); if (_v.lengthSq() > 1) b.tilt = _v.normalize().clone().multiplyScalar(rr(0.3, 0.8)); }
+  startBlock(b, 0, p);
   for (let c = 0; c < C.alive.length; c++) if (C.alive[c]) { removeCell(b, c, 'fall', p); n++; }
   b.fallLeft = (b.fallLeft || 0) + n;
   b.st = 'gone'; b.box.dead = true; STATE.collapsed++; hideParapet(b); QUEUE.push({ t: 0.8 + C.ny * 0.12, fn: () => bigDust(_cv.set(b.x, b.y + 3, b.z), Math.max(b.w, b.d) * 1.4) });
@@ -1155,11 +1342,12 @@ function collapseAll(b, p, base = 0) {
 }
 function updateRubble(b) {
   if (b.rubble < 4) return;
-  const h = clamp(b.rubble / (b.w * b.d) * 1.4, 0.4, 6);
+  const h = clamp(b.rubble / (b.w * b.d) * 1.4, 0.4, 6); b.hh = h * 1.2; if (!HEAPS.includes(b)) { HEAPS.push(b); if (HEAPS.length > 40) HEAPS.shift(); }
   if (b.rIdx === undefined) { b.rIdx = RUB.n; addRubble(b.x, b.z, b.w * 1.1, b.d * 1.1, h, b.col); }
   else { _e.set(0, 0.3, 0); _q.setFromEuler(_e); _m.compose(_v.set(b.x, W.H(b.x, b.z) - 0.2, b.z), _q, _s.set(b.w * 0.55, h / 0.55, b.d * 0.55)); RUB.mesh.setMatrixAt(b.rIdx, _m); RUB.mesh.instanceMatrix.needsUpdate = true; }
 }
 function cheapCollapse(b, p) {
+  bigCloud(b, 0.8);
   if (b.st === 'sinking' || b.st === 'gone') return;
   if (b.cells) { collapseAll(b, p); return; }
   b.st = 'sinking'; b.box.dead = true; hideParapet(b); STATE.collapsed++; STATE.destroyed++; if (FX.onCollapse) FX.onCollapse(b);
@@ -1175,6 +1363,7 @@ function updateSink(dt) {
     const S = SINK[s], b = S.b; S.t += dt; const k = clamp(S.t / S.dur, 0, 1), e = k * k;
     _q.setFromAxisAngle(S.ax, S.tilt * e);
     _m.compose(_v.set(b.x, b.y - b.h * 0.92 * e, b.z), _q, _s.set(b.w, b.h * (1 - 0.4 * e), b.d)); const M = BSETS[b.kind].mesh; M.setMatrixAt(b.idx, _m); dirty(M, b.idx);
+    if (CH && k < 0.9 && (S.near ??= camera.position.distanceTo(_cv.set(b.x, b.y, b.z)) < 2600)) { const side = ri(0, 3), u = rr(-0.5, 0.5), px = b.x + (side < 2 ? u * b.w : (side === 2 ? -0.5 : 0.5) * b.w), pz = b.z + (side < 2 ? (side === 0 ? -0.5 : 0.5) * b.d : u * b.d); _v.set(px - b.x, 0, pz - b.z).normalize(); shatter(px, W.H(px, pz) + rr(1, 4), pz, 1, 1.5, 1, _v.x * rr(2, 6), rr(1, 4), _v.z * rr(2, 6), 2.5, b.col, 10, Math.min(2.5, b.h * 0.06), 0.12); }
     if (rnd() < 0.5 && k < 0.9) SMK.spawn({ x: b.x + rr(-0.5, 0.5) * b.w, y: b.y + 1, z: b.z + rr(-0.5, 0.5) * b.d, vx: rr(-3, 3), vy: rr(2, 6), vz: rr(-3, 3), life: rr(15, 40), s0: Math.max(b.w, b.d) * 0.5, s1: Math.max(b.w, b.d) * rr(1.5, 2.5), c0: [0.6, 0.55, 0.47, 0.7], c1: [0.65, 0.6, 0.52, 0], tile: ri(0, 1), drag: 0.5, wind: 1 });
     if (k >= 1) { M.setMatrixAt(b.idx, ZERO_M); dirty(M, b.idx); b.st = 'gone'; b.rubble += b.w * b.d * b.h * 0.12; updateRubble(b); SINK.splice(s, 1); }
   }
@@ -1188,6 +1377,79 @@ function dustSurge(b, t) {
     if (FX.boom) FX.boom(_v.set(b.x, b.y, b.z), Math.min(2, b.h / 20));
   } });
 }
+/* =================== the collapse cloud =================== */
+/* A big building coming down turns into a wall of dust as tall as a few storeys that rolls out along the streets like a flood: it pours round the
+   blocks, goes over the low houses, is stopped by the towers and by hills, slows down over a minute or two and then hangs over the district.
+   The streets are mapped once, at the moment of the collapse, on a grid round the building: the cloud travels the shortest way along them. */
+const CLOUDS = [];
+function heapPush(H, key, val) { let i = H.n++; while (i > 0) { const p = (i - 1) >> 1; if (H.k[p] <= key) break; H.k[i] = H.k[p]; H.v[i] = H.v[p]; i = p; } H.k[i] = key; H.v[i] = val; }
+function heapPop(H) { const top = H.v[0], key = H.k[--H.n], val = H.v[H.n]; let i = 0; for (;;) { let c = 2 * i + 1; if (c >= H.n) break; if (c + 1 < H.n && H.k[c + 1] < H.k[c]) c++; if (H.k[c] >= key) break; H.k[i] = H.k[c]; H.v[i] = H.v[c]; i = c; } H.k[i] = key; H.v[i] = val; return top; }
+function bigCloud(b, delay = 0) {
+  if (b.cloud || b.parentB || CLOUDS.length >= 5) return; const h = b.h, V = b.w * b.d * h; if (h < 20 || V < 8000) return; b.cloud = true; /* a nuke flattening a whole district makes its own dust: no more than five street clouds at once */
+  const lvl = Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.6 : 0.3, foot = Math.sqrt(b.w * b.d);
+  const Rmax = clamp(5.5 * h + 3 * foot, 140, 1400), g = clamp(Rmax / 150, 4, 8), half = Math.ceil(Rmax / g), n = half * 2 + 1, N = n * n;
+  const x0 = b.x - half * g, z0 = b.z - half * g, gy0 = W.H(b.x, b.z), Hc0 = clamp(0.45 * h + 12, 16, 150);
+  const occ = new Uint8Array(N); /* 0 street or open ground, 1 low houses the dust climbs over, 2 towers or high ground that stop it */
+  const lowTop = Math.min(16, Hc0 * 0.7);
+  for (const o of BLD) {
+    if (o === b || o.parentB === b || o.st === 'gone' || o.st === 'sinking' || o.blk) continue;
+    if (Math.abs(o.x - b.x) > Rmax + o.w || Math.abs(o.z - b.z) > Rmax + o.d) continue;
+    const v = o.y + o.h - gy0 > lowTop ? 2 : 1;
+    const i0 = Math.max(0, Math.ceil((o.x - o.w / 2 - x0) / g)), i1 = Math.min(n - 1, Math.floor((o.x + o.w / 2 - x0) / g));
+    const j0 = Math.max(0, Math.ceil((o.z - o.d / 2 - z0) / g)), j1 = Math.min(n - 1, Math.floor((o.z + o.d / 2 - z0) / g));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const q = j * n + i; if (occ[q] < v) occ[q] = v; }
+  }
+  for (let j = 0; j < n; j += 2) for (let i = 0; i < n; i += 2) if (W.H(x0 + i * g, z0 + j * g) - gy0 > Hc0 * 0.8) { for (let jj = j; jj < Math.min(n, j + 2); jj++) for (let ii = i; ii < Math.min(n, i + 2); ii++) occ[jj * n + ii] = 2; }
+  const D = new Float32Array(N).fill(-1), par = new Int32Array(N).fill(-1), H = { k: new Float32Array(N * 2), v: new Int32Array(N * 2), n: 0 };
+  const sx = b.w / 2 + g, sz = b.d / 2 + g;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = x0 + i * g - b.x, z = z0 + j * g - b.z; if (Math.abs(x) <= sx && Math.abs(z) <= sz) { const q = j * n + i; occ[q] = 0; D[q] = 0; heapPush(H, 0, q); } }
+  const lim = Rmax * 1.2, NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]], done = new Uint8Array(N);
+  while (H.n) {
+    const q = heapPop(H); if (done[q]) continue; done[q] = 1; const i = q % n, j = (q / n) | 0, dq = D[q];
+    for (const [di, dj, w] of NB) {
+      const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue; const r = jj * n + ii, o = occ[r]; if (o === 2 || done[r]) continue;
+      if (di && dj && (occ[j * n + ii] === 2 || occ[jj * n + i] === 2)) continue; /* no slipping diagonally between two walls */
+      const nd = dq + w * g * (o === 1 ? 2.6 : 1); if (nd > lim || ((ii - half) ** 2 + (jj - half) ** 2) * g * g > Rmax * Rmax) continue;
+      if (D[r] < 0 || nd < D[r]) { D[r] = nd; par[r] = q; heapPush(H, nd, r); }
+    }
+  }
+  /* where the puffs go: a lattice over every place the dust reaches, thinned to what the device can draw */
+  let L = lvl === 1 ? 3 : lvl > 0.5 ? 4 : 5, lat = [];
+  for (;;) { lat = []; for (let j = 0; j < n; j += L) for (let i = 0; i < n; i += L) { const q = j * n + i; if (D[q] >= 0) lat.push(q); } if (lat.length * 2.4 <= 3200 * lvl * clamp(h / 120, 0.15, 1) || L > 14) break; L++; } /* a ten-storey block gets a cloud to match, a skyscraper the full one */
+  lat.sort((a, c) => D[a] - D[c]);
+  const Tf = Math.sqrt(2 * h / 8);
+  CLOUDS.push({ b, x0, z0, g, n, half, D, par, occ, lat: Int32Array.from(lat), ptr: 0, L, t: -delay, Rmax, Hc0, gy0, foot, h,
+    v0: clamp(6 + 0.13 * h, 8, 32), tau: 20, col: Math.round(clamp(h * 1.6, 30, 360) * lvl), colT: Tf + 14, colAcc: 0, colN: 0,
+    hz: clamp(h / 600, 0.02, 0.3) / 30, cc: rr(0.58, 0.66), warm: rr(0.9, 0.96) });
+}
+function cloudPuff(c, q) {
+  const n = c.n, i = q % n, j = (q / n) | 0, step = c.L * c.g, x = c.x0 + i * c.g + rr(-0.45, 0.45) * step, z = c.z0 + j * c.g + rr(-0.45, 0.45) * step;
+  let a = q; for (let s = 0; s < 5 && c.par[a] >= 0; s++) a = c.par[a]; /* flow direction: from a few cells back along the path the dust took */
+  let dx = i - a % n, dz = j - ((a / n) | 0); const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
+  const Dm = c.D[q], f = Dm / c.Rmax, Hc = c.Hc0 * (0.5 + 0.5 * Math.exp(-f / 0.4)), v = c.v0 / (1 + c.t / c.tau), gy = W.H(x, z);
+  const s1 = Math.max(step * 2.8, Hc * rr(1.3, 1.8)), sp = v * rr(0.35, 0.75), on = c.occ[q] === 1 ? 0.3 : 0, layers = Math.min(3, 1 + Math.floor(Hc / (step * 1.2))); /* over rooftops it rides higher */
+  for (let l = 0; l < layers; l++) { const cc = c.cc * rr(0.94, 1.05), hy = layers > 1 ? (l + rr(0.15, 0.85)) / layers : rr(0.3, 0.55);
+    SMK.spawn({ x: x + rr(-0.2, 0.2) * step, y: gy + Hc * (hy + on), z: z + rr(-0.2, 0.2) * step, vx: dx * sp, vy: rr(0.05, 0.4) + (1 - f) * 0.5, vz: dz * sp, drag: 0.4, life: rr(170, 300) * (1 - 0.3 * f),
+      s0: s1 * rr(0.6, 0.75), s1, c0: [cc, cc * 0.98, cc * c.warm, rr(0.85, 0.95)], c1: [cc * 1.08, cc * 1.06, cc * 1.02 * c.warm, 0], tile: ri(0, 1), wind: 0.3, vrot: rr(-0.08, 0.08) }); }
+  if (rnd() < 0.15 + 0.5 * (1 - f)) { const cc = c.cc * 1.04; SMK.spawn({ x: x + dx * step * 0.5, y: gy + Hc * rr(0.8, 1.2), z: z + dz * step * 0.5, vx: dx * sp * 1.2, vy: rr(0.4, 1.4), vz: dz * sp * 1.2, drag: 0.5, life: rr(80, 160),
+    s0: s1 * 0.6, s1: s1 * rr(1.2, 1.6), c0: [cc, cc * 0.98, cc * c.warm, 0.8], c1: [cc * 1.06, cc * 1.04, cc * c.warm, 0], tile: ri(0, 1), wind: 0.4, vrot: rr(-0.1, 0.1) }); } /* the rolling head of the front, taller than the rest */
+}
+function updateClouds(dt) {
+  for (let k = CLOUDS.length - 1; k >= 0; k--) {
+    const c = CLOUDS[k]; c.t += dt; if (c.t < 0) continue;
+    if (c.t < 30) STATE.haze = Math.min(1.4, STATE.haze + c.hz * dt);
+    if (c.colN < c.col) { /* a dome of dust boiling up over the site, as high as the building was, swelling outward for the first half minute */
+      c.colAcc += c.col / c.colT * dt; const R0 = Math.max(c.foot, c.h * 0.9);
+      while (c.colAcc >= 1 && c.colN < c.col) { c.colAcc--; c.colN++; const u = c.colN / c.col, cc = c.cc * rr(0.92, 1.06), a = rr(0, 6.283), r = Math.pow(rnd(), 0.7) * (0.35 + 1.1 * u) * R0, ex = Math.cos(a), ez = Math.sin(a);
+        SMK.spawn({ x: c.b.x + ex * r, y: c.gy0 + rr(0.08, 0.95) * c.h * (0.6 + 0.4 * (1 - u)), z: c.b.z + ez * r, vx: ex * rr(1, 4), vy: rr(0.5, 2.5), vz: ez * rr(1, 4), drag: 0.2, grav: -0.04,
+          life: rr(180, 320), s0: clamp(c.h * rr(0.25, 0.4), 20, 120), s1: clamp(c.h * rr(0.6, 1.0), 40, 260), c0: [cc, cc * 0.98, cc * c.warm, rr(0.8, 0.92)], c1: [cc * 1.1, cc * 1.08, cc * c.warm, 0], tile: ri(0, 1), wind: 0.45, vrot: rr(-0.05, 0.05) }); }
+    }
+    const r = c.v0 * c.tau * Math.log(1 + c.t / c.tau), room = SMK.free() - 400;
+    let m = 0; while (c.ptr < c.lat.length && c.D[c.lat[c.ptr]] <= r) { if (m < room) cloudPuff(c, c.lat[c.ptr]); c.ptr++; m += 3; }
+    if (c.ptr >= c.lat.length && c.colN >= c.col) CLOUDS.splice(k, 1);
+  }
+}
+export function cloudStats() { return CLOUDS.map((c) => ({ t: +c.t.toFixed(1), r: Math.round(c.v0 * c.tau * Math.log(1 + Math.max(0, c.t) / c.tau)), Rmax: Math.round(c.Rmax), lat: c.lat.length, ptr: c.ptr, col: c.colN + '/' + c.col })); }
 function bigDust(p, s) {
   const n = Math.min(10, Math.ceil(s / 3));
   for (let i = 0; i < n; i++) SMK.spawn({ x: p.x + rr(-0.6, 0.6) * s, y: p.y + rr(0, 4), z: p.z + rr(-0.6, 0.6) * s, vx: rr(-4, 4), vy: rr(1, 5), vz: rr(-4, 4), life: rr(35, 90), s0: s * 0.6, s1: s * rr(2.2, 3.5), c0: [0.64, 0.58, 0.49, 0.5], c1: [0.7, 0.65, 0.57, 0], tile: ri(0, 1), drag: 0.35, grav: -0.05, wind: 1 });
@@ -1298,6 +1560,7 @@ function hitProp(p, from, R, d, power) {
     return;
   }
   p.hp -= dmg;
+  if (p.hp > 0 && (t.beh === 'fracture' || t.beh === 'topple') && !p.weakT && p.hp < (p.hp0 || t.hp) * 0.5 && Math.max(...t.size) * Math.max(p.sx, p.sy, p.sz) > 6) { const k = 1 - p.hp / ((p.hp0 || t.hp) * 0.5); if (rnd() < 0.25 + 0.6 * k) { p.weakT = rr(3, 22) * (1.2 - k * 0.6); p.weakFrom = from.clone(); WEAKP.push(p); } }
   if (p.hp > 0) { if (t.flam && d < R * 1.4 && rnd() < t.flam * 0.4) { const c = propCenter(p, _v); ignite(c.x, c.y, c.z, 0.9, rr(20, 50), p); } return; }
   const beh = t.beh;
   if (beh === 'wreck') wreckProp(p, from, power * clamp(1.5 - d / R, 0.2, 1.5));
@@ -1336,7 +1599,7 @@ function updateFires(dt) {
 }
 let bldSpreadT = 2;
 function igniteBuilding(B, from) {
-  B.fires = (B.fires || 0) + 1; const fl = Math.min(B.floors - 1, Math.max(0, Math.floor(((from ? from.y : B.y) - B.y) / (B.h / B.floors)) + (B.fires > 1 ? 1 : 0)));
+  B.fires = (B.fires || 0) + 1; if (B.cells) noteWeak(B); const fl = Math.min(B.floors - 1, Math.max(0, Math.floor(((from ? from.y : B.y) - B.y) / (B.h / B.floors)) + (B.fires > 1 ? 1 : 0)));
   const side = ri(0, 3), x = side < 2 ? B.x + rr(-0.4, 0.4) * B.w : B.x + (side === 2 ? -1 : 1) * (B.w / 2 + 0.3), z = side < 2 ? B.z + (side ? 1 : -1) * (B.d / 2 + 0.3) : B.z + rr(-0.4, 0.4) * B.d;
   ignite(x, B.y + (fl + 0.5) * B.h / B.floors, z, rr(1.0, 1.8), rr(150, 320), null, { bld: B });
   if (B.idx >= 0 && B.st === 'intact') { const S = BSETS[B.kind]; _c.copy(B.col).multiplyScalar(Math.max(0.35, 1 - 0.13 * B.fires)); S.mesh.setColorAt(B.idx, _c); S.mesh.instanceColor.needsUpdate = true; }
@@ -1462,7 +1725,7 @@ export function hitWorld(x, y, z) { return W.grid ? W.grid.hit(x, y, z, testHit)
 /* =================== per-frame =================== */
 export function update(dt) {
   for (let i = QUEUE.length - 1; i >= 0; i--) { const q = QUEUE[i]; q.t -= dt; if (q.t <= 0) { QUEUE.splice(i, 1); q.fn(); } }
-  updateShock(dt); updateFronts(dt); updateAnim(dt); updateSink(dt); updateFires(dt); updateFalling(dt);
+  updateShock(dt); updateFronts(dt); updateAnim(dt); updateSink(dt); updateFires(dt); updateFalling(dt); updateChunks(dt); updateWeak(dt); updateClouds(dt);
   for (let i = SINKP.length - 1; i >= 0; i--) { const s = SINKP[i]; s.t += dt; s.p.y -= dt * 0.25; if (s.t > 10) SINKP.splice(i, 1); refreshProp(s.p); }
   if (DEB) {
     const sub = dt > 1 / 45 ? 2 : 1, h = dt / sub;
@@ -1472,4 +1735,4 @@ export function update(dt) {
   ADD.update(dt); SMK.update(dt);
   flush();
 }
-export function stats() { return { active: DEB ? DEB.bodies.length : 0, debris: DEB ? DEB.all.length : 0, fires: STATE.burning, smoke: SMK.n, add: ADD.n, haze: +STATE.haze.toFixed(3), destroyed: STATE.destroyed, collapsed: STATE.collapsed, objects: STATE.objects, rubble: RUB ? RUB.n : 0 }; }
+export function stats() { return { chunks: CH ? CH.act.length + "/" + CH.mesh.count : 0, active: DEB ? DEB.bodies.length : 0, debris: DEB ? DEB.all.length : 0, fires: STATE.burning, smoke: SMK.n, add: ADD.n, haze: +STATE.haze.toFixed(3), destroyed: STATE.destroyed, collapsed: STATE.collapsed, objects: STATE.objects, rubble: RUB ? RUB.n : 0 }; }

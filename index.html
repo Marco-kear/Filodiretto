@@ -49,7 +49,7 @@ button:focus-visible{outline:2px solid var(--sand);outline-offset:3px}
 <div id="mapui" hidden><svg id="mapsvg"></svg><div id="mapinfo"></div></div>
 <div id="scope" hidden><div class="mask"></div><svg id="ret"></svg><div id="rng"></div><div id="deg" hidden>GRADI (°)<b id="degv">0.0°</b></div></div>
 <div id="bino" hidden><svg id="binosvg"></svg></div>
-<div id="cine" hidden><i class="cb t"></i><i class="cb b"></i><b id="cinel"></b><i id="cinep"></i><button id="cinex">Salta ›</button></div>
+<div id="cine" hidden><i class="cb t"></i><i class="cb b"></i><b id="cinel"></b><b id="cined"></b><i id="cinep"></i><button id="cinex">Salta ›</button></div>
 <div id="flash"></div>
 <div id="tint"></div>
 <svg id="hit" viewBox="-23 -23 46 46"><g stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M-16-16l8 8M16-16l-8 8M-16 16l8-8M16 16l-8-8"/></g></svg>
@@ -200,10 +200,11 @@ button:focus-visible{outline:2px solid var(--sand);outline-offset:3px}
 #cine.in .cb{transform:none}
 #cinel{position:absolute;left:16px;right:120px;bottom:calc(10vh + 12px);font:600 13px/1.2 "Barlow Condensed",sans-serif;letter-spacing:.14em;color:rgba(240,232,210,.88);text-transform:uppercase;text-shadow:0 1px 3px #000}
 #cinex{position:absolute;right:12px;bottom:calc(10vh + 6px);pointer-events:auto;min-height:44px;padding:0 16px;border-radius:10px;background:rgba(20,22,16,.62);border:1px solid rgba(228,211,168,.32);color:#e8dfc4;font:600 15px/1 "Barlow Condensed",sans-serif}
+#cined{position:absolute;left:0;right:0;top:calc(10vh - 22px);text-align:center;font:500 12px/1 ui-monospace,Menlo,monospace;letter-spacing:.04em;color:rgba(255,255,255,.82);text-shadow:0 1px 2px rgba(0,0,0,.7)}
 #cinep{position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;border:1.5px solid rgba(255,86,66,.92);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.45);display:none}
 #cinep::after{content:"";position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;background:rgba(255,86,66,.95);border-radius:50%}
-body.cine #hud,body.cine #scope,body.cine #dmgdir,body.cine #mapui{visibility:hidden}
-body.cine #toasts{visibility:visible}
+body.cine #hud,body.cine #scope,body.cine #dmgdir,body.cine #mapui,body.cine #bhud,body.cine #bino{visibility:hidden}
+body.cine #toasts{visibility:visible}body.cine #toasts .toast:not(.good){display:none}body.cine #toasts{top:calc(10vh + 8px)}
 .qb{min-width:64px;min-height:40px;padding:0 12px;border-radius:10px;background:rgba(61,67,34,.85);border:1px solid rgba(228,211,168,.22);font:600 15px/1 "Barlow Condensed",sans-serif}
 .qb.on{background:var(--sand);color:#20220f}
 .hint{margin:16px 0 0;color:#a9a28c;font-size:13px;line-height:1.5}
@@ -217,6 +218,8 @@ body.cine #toasts{visibility:visible}
 #endmsg{margin:6px 0 0;color:#d6cdb2}
 #load{position:fixed;inset:0;display:grid;place-items:center;background:#11120c;color:var(--sand);font:600 20px/1 "Barlow Condensed",sans-serif;letter-spacing:.08em;transition:opacity .4s}
 #load.fade{opacity:0;pointer-events:none}
+#tocustom{display:block;width:100%;margin:-4px 0 14px;padding:12px 14px;border-radius:14px;background:#3d5a3a;color:#f0f2e0;font:700 22px/1.1 "Barlow Condensed",sans-serif;text-align:left;border:1px solid rgba(220,240,200,.25)}#tocustom small{display:block;font:500 13px/1.2 system-ui,sans-serif;color:#d4e0c8;margin-top:3px}
+#custom{background:linear-gradient(180deg,rgba(10,11,6,.78),rgba(10,11,6,.92))}#cform .chips{flex-wrap:wrap;overflow:visible}#cseed{margin-top:10px}
 #tobattle{display:block;width:100%;margin:0 0 14px;padding:12px 14px;border-radius:14px;background:#7a3a2a;color:#f6ead0;font:700 22px/1.1 "Barlow Condensed",sans-serif;text-align:left;border:1px solid rgba(255,220,180,.25)}#tobattle small{display:block;font:500 13px/1.2 system-ui,sans-serif;color:#e8d2bc;margin-top:3px}
 .bbtns{display:grid;gap:8px;margin:12px 0}
 #bhud{position:fixed;inset:0;pointer-events:none;z-index:5}#bpass{z-index:30;background:radial-gradient(circle at 50% 40%,#1c1f14,#07080a 75%)}#bhud>*{pointer-events:auto}#bsvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
@@ -238,13 +241,22 @@ body.cine #toasts{visibility:visible}
     <p class="sub">Dodici missioni in carriera: ogni vittoria sblocca armi e munizioni nuove, i crediti comprano munizioni speciali e personalizzazioni. Città vive con folle e traffico, edifici che crollano seguendo la statica, meteo variabile.</p>
     <div id="career"><div><b id="credv">0</b><small id="credl">crediti</small></div><button id="toshop">Armeria</button></div>
     <button id="tobattle" class="bbig">Battaglia a turni <small>contro l’AI, sullo stesso telefono o online</small></button>
+    <button id="tocustom" class="bbig">Mappa personalizzata <small>scegli regione, edifici, alberi, acqua e nemici: ogni volta una mappa nuova</small></button>
     <div class="optrow"><span>Meteo</span><div class="chips" id="wsel"></div></div>
     <div class="optrow"><span>Ora</span><div class="chips" id="tsel"></div></div>
     <div class="mlist" id="mlist"></div>
     <div class="qrow"><span>Qualità grafica</span><div id="qual"></div></div>
     <div class="qrow"><span>Sangue</span><div id="bld"></div></div>
-    <div class="qrow"><span>Riprese cinematografiche<small>ogni colpo singolo è filmato dalla partenza all’impatto</small></span><div id="cin"></div></div>
+    <div class="qrow"><span>Riprese cinematografiche<small>ogni colpo singolo è filmato dalla partenza all’impatto (non le raffiche)</small></span><div id="cin"></div></div>
     <p class="hint">Trascina per mirare · OTTICA per lo zoom · FUOCO per lanciare.<br>Da tastiera: mouse per mirare, tasto destro o Z per l’ottica, spazio per sparare.</p>
+  </div>
+</div>
+<div id="custom" class="panel" hidden>
+  <div class="wrap">
+    <h2 class="brand" style="font-size:40px;line-height:1;margin:0 0 16px">Mappa personalizzata</h2>
+    <div id="cform"></div>
+    <div class="btns"><button class="btn" id="cgo">Genera e gioca</button><button class="btn alt" id="cagain">Rigioca l’ultima</button><button class="btn alt" id="cback">Indietro</button></div>
+    <p class="hint" id="cseed"></p>
   </div>
 </div>
 <div id="pausep" class="panel" hidden>
@@ -291,7 +303,7 @@ body.cine #toasts{visibility:visible}
 <div id="brief" hidden><h2 id="brieft"></h2><p id="briefp"></p></div>
 <div id="load">CARICAMENTO…</div>
 
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-<script type="module" src="./game.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./air.js":"./air.js?v=67","./career.js":"./career.js?v=67","./engine.js":"./engine.js?v=67","./game.js":"./game.js?v=67","./life.js":"./life.js?v=67","./mapgen.js":"./mapgen.js?v=67","./maps.js":"./maps.js?v=67","./marks.js":"./marks.js?v=67","./nature.js":"./nature.js?v=67","./rigs.js":"./rigs.js?v=67","./roads.js":"./roads.js?v=67","./services.js":"./services.js?v=67","./traffic.js":"./traffic.js?v=67","./vm.js":"./vm.js?v=67","./water.js":"./water.js?v=67","./weather.js":"./weather.js?v=67","./world.js":"./world.js?v=67"}}</script>
+<script type="module" src="./game.js?v=67"></script>
 </body>
 </html>

@@ -875,3 +875,78 @@ const ARCIPELAGO = makeMap({
   country: { villages: 0, trees: 0, water: true },
 });
 export const MAPS2 = { oceano: OCEANO, arcipelago: ARCIPELAGO, deserto: DESERTO, steppa: STEPPA, fiordo: FIORDO, ghiacciaio: GHIACCIAIO, altopiano: ALTOPIANO, gola: GOLA, fronte: FRONTE, aeroporto: AEROPORTO, porto: PORTO, metropoli: METROPOLI, montagna: MONTAGNA, oasi: OASI, base: BASE, industria: INDUSTRIA, periferia: PERIFERIA };
+
+/* ======================= custom maps =======================
+   A new battlefield on demand: the player chooses the region of the world (which sets the houses, the trees, the crops, the sky and the colour
+   of the ground), how built-up it is, how green, the water, the lie of the land and the enemy. Every press of the button draws a new seed. */
+export const REGIONS = {
+  euro: { name: 'Europa', theme: 'euro', pal: PAL_EU, trees: ['broad', 'poplar', 'olive'], crops: ['wheat', 'maize', null], farms: 12, tpl: () => PERIFERIA, blk: 80, st: 12, ave: 4, yard: '#8e9670', side: '#a8a49a', fir: false, mud: false, types: ['jeep', 'truck', 'apc', 'tank', 'truck'], g0: [112, 128, 78], g1: [150, 140, 92], g2: [96, 110, 66] },
+  arab: { name: 'Medio Oriente', theme: 'arab', pal: PAL_MED, trees: ['olive', 'dead'], crops: [null], farms: 4, tpl: () => OASI, blk: 60, st: 10, ave: 5, yard: '#c0a070', side: '#b89c70', fir: false, mud: true, dry: true, types: ['pickup', 'pickup', 'jeep', 'truck', 'apc'], g0: [214, 186, 140], g1: [196, 164, 118], g2: [170, 150, 104] },
+  africa: { name: 'Africa', theme: 'africa', pal: PAL_MUD, trees: ['acacia'], crops: ['maize', null], farms: 6, tpl: () => BASE, blk: 70, st: 12, ave: 4, yard: '#b08a60', side: '#b09070', fir: false, mud: true, dry: true, types: ['pickup', 'jeep', 'truck', 'apc'], g0: [176, 150, 98], g1: [150, 138, 82], g2: [122, 128, 70] },
+  siberia: { name: 'Russia', theme: 'siberia', pal: PAL_MOD, trees: ['poplar', 'dead'], crops: [null, 'wheat'], farms: 6, tpl: () => INDUSTRIA, blk: 90, st: 14, ave: 4, yard: '#8a8c80', side: '#9a9c94', fir: true, mud: false, types: ['jeep', 'truck', 'apc', 'tank', 'tank'], g0: [118, 124, 96], g1: [140, 138, 112], g2: [96, 106, 84] },
+  alpine: { name: 'Alpi', theme: 'alpine', pal: PAL_EU, trees: ['poplar', 'broad'], crops: [null], farms: 6, tpl: () => MONTAGNA, blk: 70, st: 10, ave: 4, yard: '#8a9a6a', side: '#a8a49a', fir: true, mud: false, types: ['jeep', 'truck', 'apc', 'tank'], g0: [104, 126, 72], g1: [126, 136, 86], g2: [86, 108, 60] },
+  modern: { name: 'Città moderna', theme: 'modern', pal: PAL_MOD, trees: ['broad', 'poplar'], crops: ['wheat', null], farms: 5, tpl: () => METROPOLI, blk: 96, st: 18, ave: 3, yard: '#9a9c8a', side: '#b0aea6', fir: false, mud: false, types: ['jeep', 'truck', 'apc', 'tank', 'truck'], g0: [118, 128, 86], g1: [140, 138, 100], g2: [100, 112, 72] },
+};
+export function customMap(P) {
+  const RG = REGIONS[P.region] || REGIONS.euro, sd = P.seed | 0, B = clamp(P.build ?? 2, 0, 4), V = clamp(P.veg ?? 2, 0, 4);
+  const ox = (sd * 7919) % 20011, oz = (sd * 104729) % 19997, N = (x, z, s, o = 3) => fbm((x + ox) / s, (z + oz) / s, o);
+  const R = [170, 230, 520, 1050, 1600][B], a0 = ((sd * 2654435761) % 6283) / 1000, ca = Math.cos(a0), sa = Math.sin(a0);
+  const camD = B >= 2 ? R * 0.8 + 430 : 520, cam = { x: -ca * camD, z: -sa * camD, h: B >= 4 ? 48 : B >= 3 ? 40 : 30, lx: 0, lz: 0, pitch0: B >= 3 ? -0.11 : -0.16 };
+  const UV = (x, z) => [x * ca + z * sa, -x * sa + z * ca]; /* along the line of sight from the post through the town, and across it */
+  const relief = { piana: 0, colline: 1, montagne: 2 }[P.terrain] ?? 1, water = P.water || 'none';
+  const riverU = (v) => R * 1.0 + 380 + 190 * Math.sin(v / 800 + sd) + 80 * Math.sin(v / 300 + 2 * sd), lakeC = [R + 760, (sd % 2 ? 1 : -1) * (R * 0.5 + 320)], lakeR = 430 + R * 0.25;
+  const coastU = (v) => R + 520 + 260 * Math.sin(v / 1300 + sd) + 90 * Math.sin(v / 420);
+  function height(x, z) {
+    const d = Math.hypot(x, z), flat = sstep(R * 0.85, R * 1.5 + 500, d); let h = 2 + 4 * N(x, z, 1800);
+    if (relief >= 1) h += (70 * N(x, z, 1600, 4) + 18 * N(x, z, 450, 3)) * flat;
+    if (relief >= 2) { const r = 1 - Math.abs(2 * N(x * 0.6, z * 0.6, 3400, 3) - 1); h += (200 + 560 * N(x + 5000, z + 2000, 1400, 4) + 110 * r * r) * sstep(R + 600, R + 3000, d); } /* broad massifs that rise gently over a couple of kilometres, not walls */
+    const [u, v] = UV(x, z);
+    if (water === 'fiume') { const b = Math.abs(u - riverU(v)) - 58; if (b < -16) return -6; if (b < 0) return lerp(-6, 1, (b + 16) / 16); h = 1 + (h - 1) * sstep(0, 240 + Math.max(0, h) * 2.5, b); }
+    else if (water === 'lago') { const dl = Math.hypot(u - lakeC[0], v - lakeC[1]) - lakeR * (0.85 + 0.3 * N(u, v, 260, 2)); if (dl < -30) return Math.max(-14, -4 + dl * 0.04); if (dl < 0) return lerp(-4, 1.2, (dl + 30) / 30); h = 1.2 + (h - 1.2) * sstep(0, 200 + Math.max(0, h) * 2.5, dl); } /* the higher the ground, the longer the slope down to the shore: no cliffs round the water */
+    else if (water === 'costa') { const c = u - coastU(v); if (c > 0) return Math.max(-60, 1 - c * 0.05); h = lerp(1.2, h, sstep(0, 260 + Math.max(0, h) * 2.5, -c)); }
+    return h;
+  }
+  const dry = RG.dry || V === 0, greenK = [0.15, 0.4, 0.6, 0.8, 1][V];
+  function ground(x, z) {
+    const n = N(x, z, 520), f = h2(Math.floor(x / 150), Math.floor(z / 150)), h = height(x, z);
+    let c = mixc(mixc(RG.g0, RG.g1, f), RG.g2, n * 0.6); c = mixc([196, 176, 132], c, dry ? greenK * 0.5 : greenK); /* little green: the ground shows through, tan and dusty */
+    if (water !== 'none' && h < 3) c = mixc(c, [200, 186, 150], sstep(3, 1.2, h)); /* sand and mud along the water */
+    return c;
+  }
+  const enemiesN = [0, 12, 28, 55][P.enemies ?? 1], vehN = [0, 6, 12, 20][P.vehicles ?? 1], civN = [0, 300, 1200, 2600][P.civ ?? 2] * (B >= 2 ? 1 : 0.25);
+  const district = (x, z, d) => {
+    if (height(x, z) < 2) return null; if (B === 0) return 'park'; if (B === 1) return h2(x, z) < 0.3 ? 'park' : 'villa';
+    if (h2(x, z) < 0.04) return 'square'; if (RG.theme !== 'arab' && h2(x + 1, z) < 0.03) return 'sport'; if (h2(x + 9, z) < 0.035) return 'market'; if (N(x, z, 700, 2) > 0.7 - V * 0.02) return 'park';
+    const k = d / R;
+    if (RG.theme === 'modern') return k < (B >= 4 ? 0.32 : B >= 3 ? 0.24 : 0) ? 'tower' : k < 0.6 ? 'mid' : 'villa';
+    if (RG.theme === 'arab') return B >= 4 && k < 0.22 ? 'mid' : k < 0.55 ? 'mud' : 'low';
+    if (RG.theme === 'siberia') return h2(x + 3, z) < 0.07 ? 'industrial' : B >= 3 && k < 0.6 ? 'mid' : 'low';
+    if (RG.theme === 'africa') return k < 0.35 ? 'low' : 'villa';
+    return B >= 3 && k < 0.3 ? 'mid' : k < 0.6 ? 'low' : 'villa';
+  };
+  const objs = {}; if (vehN) objs.veh = Math.ceil(vehN * 0.6); if (enemiesN) objs.enemy = Math.round(enemiesN * 0.6); if (P.depot) objs.depot = 1;
+  const tpl = RG.tpl(), envT = tpl.env0 || tpl.env, labels = { none: 'senza acqua', fiume: 'fiume', lago: 'lago', costa: 'costa' };
+  const parts = [RG.name, { piana: 'pianura', colline: 'colline', montagne: 'montagne' }[P.terrain] || 'colline', labels[water], ['aperta campagna', 'villaggi', 'cittadina', 'città', 'metropoli'][B]];
+  const dU = B >= 2 ? R * 0.45 : 700, dV = B >= 2 ? R * 0.55 : 260, dep = [ca * dU - sa * dV * (sd % 2 ? 1 : -1), sa * dU + ca * dV * (sd % 2 ? 1 : -1)];
+  const o = {
+    id: 'custom', custom: true, name: 'Mappa personalizzata', seed: 5000 + (sd % 90000), theme: RG.theme, farms: Math.round(RG.farms * (V ? 1 : 0.3) * (B ? 1 : 0.6)), crops: RG.crops, grassKind: dry ? 'dry' : undefined, warp: RG.theme === 'modern' ? 6 : 18, roads: B >= 2 ? 6 : 4,
+    water: water !== 'none', forest: [0, 0.1, 0.3, 0.5, 0.7][V] * (RG.dry ? 0.25 : 1), alt: relief >= 2 ? [480, 760, RG.dry ? 1e9 : 1020, RG.dry ? 1e9 : 1250] : undefined, weatherDefault: tpl.weatherDefault,
+    desc: parts.join(' · '),
+    brief: 'Dalla torre di osservazione' + (B >= 2 ? ' fuori città' : '') + ': ' + [enemiesN ? 'elimina i fucilieri nemici' : '', vehN ? 'ferma i mezzi' : '', P.depot ? 'fai saltare il deposito di munizioni' : ''].filter(Boolean).join(', ') + (enemiesN || vehN || P.depot ? '.' : ' nessun obiettivo: è un campo libero.') + ' Codice mappa ' + sd + '.',
+    env: Object.assign({}, envT), pal: RG.pal, trees: RG.trees, maxF: B >= 4 ? 34 : B >= 3 ? 18 : 6,
+    mission: { total: vehN, need: Math.ceil(vehN * 0.6), ammo: 14, maxActive: vehN > 12 ? 4 : 3, maxEsc: Math.max(3, Math.round(vehN * 0.4)), interval: [9, 16], types: RG.types, objs },
+    arsenal: { tow: 20, javelin: 8, mg: 600, sniper: 40, agl: 120, rpg: 10, mortar: 20, howitzer: 10, cruise: 3, lgb: 2, cluster: 2 },
+    life: { people: Math.round(civN), cars: Math.round(civN * 0.4), enemies: enemiesN, enemyNear: 250, enemyFar: R + 1800, pop: P.civ ? [150, 1400, 24000, 210000, 950000][B] * [0, 0.3, 1, 1.4][P.civ] : 1, groups: [0, 3, 7, 12][P.enemies ?? 1], groupFar: R + 2600 },
+    city: { cx: 0, cz: 0, R, blk: RG.blk, st: RG.st, ave: RG.ave, yard: RG.yard, sidewalk: RG.side, district },
+    height, ground, cam, depots: P.depot ? [[dep[0], dep[1], 50]] : [],
+    country: { villages: [0, 9, 10, 14, 18][B], trees: [0, 500, 1800, 3800, 7000][V], water: water !== 'none', fir: RG.fir && V >= 2, mud: RG.mud },
+
+    extra(G, X) { // the roads the enemy columns drive along: the town's avenues and the country roads, kept out of the water; a road of its own if there is none
+      const lim = 6000 - 80, run = (c) => { let best = [], cur = []; for (const q of c) { if (Math.abs(q[0]) < lim && Math.abs(q[1]) < lim && height(q[0], q[1]) > 1.2) cur.push(q); else { if (cur.length > best.length) best = cur; cur = []; } } return cur.length > best.length ? cur : best; };
+      let paths = avenuePaths(X.L, X.cam); const pc = (X.L.country || []).map(run).filter((c) => c.length > 10).map((c) => ({ pts: c.slice().reverse(), s0: [0, 0.15], w: 1 })); paths = paths.concat(pc.slice(0, paths.length ? 3 : 6));
+      let streets; if (!paths.length) { const pts = []; for (let k = -40; k <= 40; k++) { const u = k * 120, vv = 300 + 140 * Math.sin(k / 5); pts.push([u * ca - vv * sa, u * sa + vv * ca]); } const r2 = run(pts); if (r2.length > 4) { streets = [{ pts: r2, w: 9, main: true }]; paths = [{ pts: r2, s0: [0, 0.2], w: 1 }]; } }
+      return { paths: paths.length ? paths : undefined, streets };
+    },
+  };
+  const M = makeMap(o); M.custom = true; M.params = Object.assign({}, P); return M;
+}
