@@ -22,7 +22,8 @@ function tuftGeo(kind) {
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new V3(), _p = new V3(), UP = new V3(0, 1, 0);
 // densityAt(x, z) -> [kind, probability] ; fields: [{x0,x1,z0,z1,crop}]
 export function buildNature(group, cam, densityAt, fields = [], radius = 650) {
-  const k = Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.45 : 0.12; if (!densityAt && !fields.length) return;
+  if (Q.ultra) radius *= 1.35; /* ultra: the grass and the crops reach farther out, and thicker */
+  const k = Q.ultra ? 1.85 : Q.hi ? 1.3 : Q.level === 'media' ? 0.6 : 0.12; if (!densityAt && !fields.length) return;
   const kinds = { grass: [], dry: [], wheat: [], maize: [], shrub: [] };
   const N = Math.round(85000 * k * Q.veg);
   for (let i = 0; i < N; i++) {

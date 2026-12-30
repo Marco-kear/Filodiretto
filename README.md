@@ -1,6 +1,6 @@
 # Filoguidato
 
-Gioco di guerra 3D per browser e smartphone: lanciamissili filoguidati, ambiente distruttibile, carriera, negozio e battaglie a turni tra due giocatori.
+Gioco di guerra 3D per browser e smartphone: lanciamissili filoguidati, ambiente distruttibile, carriera, negozio, battaglie a turni tra due giocatori e battaglia campale in tempo reale su 14 mappe.
 
 **Si gioca qui:** https://marco-kear.github.io/Filodiretto/
 

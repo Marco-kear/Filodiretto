@@ -41,7 +41,7 @@ function drop(m) { if (m) { scene.remove(m); m.geometry.dispose(); m.material.di
 // base: the map's usual wind in m/s (a sheltered gorge 1.5, open sea 9); the weather multiplies it
 export function setWeather(kind, base = 3) {
   rain = drop(rain); snow = drop(snow); sand = drop(sand); bolt = drop(bolt);
-  WEATHER.kind = kind; const k = Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.55 : 0.25;
+  WEATHER.kind = kind; const k = Q.ultra ? 1.5 : Q.hi ? 1 : Q.level === 'media' ? 0.55 : 0.25;
   const a = rr(0, 6.28); WEATHER.wind.set(Math.cos(a), 0, Math.sin(a));
   const mul = kind === 'temporale' ? 2.6 : kind === 'sabbia' ? 3 : kind === 'pioggia' ? 1.7 : kind === 'neve' ? 1.3 : kind === 'nuvoloso' ? 1.3 : kind === 'nebbia' ? 0.35 : 1;
   WEATHER.speed = Math.min(26, base * mul * rr(0.8, 1.25)); WEATHER.t = rr(0, 100); wind.copy(WEATHER.wind).multiplyScalar(WEATHER.speed);

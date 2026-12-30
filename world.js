@@ -178,6 +178,11 @@ def('dome', { size: [13, 10, 13], hp: 220, beh: 'fracture', deb: 0xd8ccb0, tints
 });
 def('fuel_tank', { size: [18.5, 11.6, 18.5], hp: 120, flam: 1, beh: 'explode', boom: 1, blast: 30, deb: 0xe0ded6 }, (g) => { g.cyl(9, 9, 11, 32, 0, 5.5, 0, 0xe9e7e0, 0.4); g.cyl(9.1, 9.1, 0.6, 32, 0, 11, 0, 0xbfbab0, 0.5); for (let i = 0; i < 8; i++) g.box(0.12, 11, 0.12, Math.cos(i * 0.8) * 9.05, 5.5, Math.sin(i * 0.8) * 9.05, 0x8a8a84, 0.5); g.cyl(0.6, 0.6, 2.5, 10, 9.6, 1.25, 0, 0x8a8a84, 0.4); });
 def('bush', { size: [2.4, 1.6, 2.4], hp: 4, flam: 0.9, beh: 'burn', shadow: false, tints: [0x5a6a38, 0x6b7040, 0x4a5a30, 0x7a7a48] }, (g) => { g.add(new THREE.IcosahedronGeometry(1, 1), WHITE, 0.95, 0, 0.7, 0, 0, 0, 0, 1.1, 0.75, 1.0); g.add(new THREE.IcosahedronGeometry(0.7, 1), WHITE, 0.95, 0.6, 0.6, 0.3, 0, 0, 0, 1, 0.8, 1); });
+def('hedge', { size: [9, 2.3, 2.2], hp: 9, flam: 0.9, beh: 'burn', shadow: false, tints: [0x4f5f33, 0x5a6a38, 0x465430, 0x64703c, 0x566236] }, (g) => { // un tratto di siepe di campo: cinque ciuffi bassi invece di due cespugli ogni quattro metri
+  const I = () => new THREE.IcosahedronGeometry(1, 0);
+  g.add(I(), WHITE, 0.95, -3.4, 0.95, 0.1, 0, 0.4, 0, 1.5, 1.15, 1.05); g.add(I(), WHITE, 0.95, -1.7, 1.1, -0.14, 0.3, 1.1, 0, 1.45, 1.35, 1.12); g.add(I(), WHITE, 0.95, 0.1, 0.9, 0.12, 0, 2.0, 0.2, 1.5, 1.1, 1.0); g.add(I(), WHITE, 0.95, 1.8, 1.15, -0.06, 0.2, 0.7, 0, 1.4, 1.4, 1.1); g.add(I(), WHITE, 0.95, 3.5, 0.9, 0.08, 0.1, 2.6, 0, 1.45, 1.1, 1.02); });
+def('wall', { size: [8, 1.25, 0.7], hp: 60, beh: 'fracture', shadow: false, deb: 0x9a8e7c, tints: [0xa89c88, 0x9a8e7a, 0xb0a48e, 0x8e8474] }, (g) => { // muretto a secco
+  g.box(8, 1.0, 0.62, 0, 0.5, 0, WHITE, 0.95); for (let x = -3.6; x <= 3.6; x += 0.9) g.box(0.78, 0.22 + 0.1 * Math.abs(Math.sin(x * 3.1)), 0.66, x, 1.08, 0.02 * Math.sin(x * 7), WHITE, 0.95); });
 def('fence', { size: [6, 2.1, 0.25], hp: 12, beh: 'fracture', shadow: false, deb: 0x6a6a66 }, (g) => { for (let x = -3; x <= 3; x += 1.5) g.box(0.08, 2.1, 0.08, x, 1.05, 0, 0x5a5c5e, 0.5); g.box(6, 0.05, 0.05, 0, 2.0, 0, 0x5a5c5e, 0.5); g.box(6, 1.8, 0.02, 0, 1.05, 0, 0x7a7c7e, 0.6); });
 def('kiosk', { size: [2.6, 2.9, 2.6], hp: 30, flam: 0.7, beh: 'burn', tints: [0x2f7fb8, 0xd9483b, 0xe8c040, 0x3f9a5a], deb: 0xb0a890 }, (g) => { g.box(2.4, 2.4, 2.4, 0, 1.2, 0, 0xe8e2d4, 0.7); g.box(2.0, 1.0, 0.05, 0, 1.5, 1.22, GLASS, 0.06); g.box(2.8, 0.25, 2.8, 0, 2.55, 0, WHITE, 0.6); g.box(2.6, 0.5, 0.06, 0, 2.2, 1.25, WHITE, 0.5); });
 def('sign', { core: 0.25, size: [0.8, 3, 0.1], hp: 6, beh: 'topple', shadow: false }, (g) => { g.cyl(0.04, 0.04, 2.4, 6, 0, 1.2, 0, METAL, 0.4); g.box(0.7, 0.7, 0.04, 0, 2.55, 0, pick([0x2060a0, 0xc03020, 0x208040]), 0.4); g.box(0.6, 0.6, 0.05, 0, 2.55, 0.01, WHITE, 0.4); });
@@ -738,7 +743,7 @@ export function finalize(group) {
   for (let i = dcap - 1; i >= 0; i--) { DEB.mesh.setMatrixAt(i, ZERO_M); DEB.mesh.setColorAt(i, _c.set(0x999999)); DEB.free.push(i); }
   DEB.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); group.add(DEB.mesh);
   { // vehicle parts: painted panels (unit box) and wheels (tyre + rim)
-    const pcap = Q.level === 'alta' ? 900 : Q.level === 'media' ? 600 : 300, wcap = Math.round(pcap / 3);
+    const pcap = Q.ultra ? 1400 : Q.hi ? 900 : Q.level === 'media' ? 600 : 300, wcap = Math.round(pcap / 3);
     const mk = (geo, mat, cap) => { const m = new THREE.InstancedMesh(geo, mat, cap); m.count = cap; m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; m.userData = {}; for (let i = 0; i < cap; i++) { m.setMatrixAt(i, ZERO_M); m.setColorAt(i, _c.set(0xffffff)); } m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); group.add(m); return { mesh: m, cap, next: 0, slot: [] }; };
     const wg = new GB(); wg.cyl(0.5, 0.5, 1, 14, 0, 0, 0, TIRE, 0.95, 0, 0, Math.PI / 2); wg.cyl(0.3, 0.3, 1.04, 10, 0, 0, 0, 0xa8acb0, 0.3, 0, 0, Math.PI / 2);
     VP = { box: mk(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.35 }), pcap), wheel: mk(wg.geo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), wcap) };
@@ -755,19 +760,19 @@ export function finalize(group) {
   SCORCH.mesh.count = 0; SCORCH.mesh.frustumCulled = false; SCORCH.mesh.receiveShadow = true; SCORCH.mesh.renderOrder = 1; SCORCH.mesh.userData = {}; group.add(SCORCH.mesh);
   STATE.objects = PROPS.length + BLD.length;
   // static rubble detail: chunks, bricks, beams, rebar — thousands of shapes by scale, rotation and colour
-  const cap = Q.level === 'alta' ? 26000 : Q.level === 'media' ? 12000 : 3000, rd = [];
+  const cap = Q.ultra ? 42000 : Q.hi ? 26000 : Q.level === 'media' ? 12000 : 3000, rd = [];
   const rock = new THREE.IcosahedronGeometry(0.5, 1); { const p = rock.attributes.position, hh = (x, y, z) => { const q = Math.sin(Math.round(x * 20) * 127.1 + Math.round(y * 20) * 311.7 + Math.round(z * 20) * 74.7) * 43758.5453; return q - Math.floor(q); }; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 0.55 + 0.7 * hh(x, y, z); p.setXYZ(i, x * n, y * n * 0.75, z * n); } rock.computeVertexNormals(); }
   const slab = chunkGeo(3, 0.22, 0.6);
   const brick = new THREE.BoxGeometry(0.25, 0.08, 0.12), beam = new THREE.BoxGeometry(0.14, 0.14, 1), rebar = new THREE.CylinderGeometry(0.012, 0.012, 1, 4).rotateX(Math.PI / 2);
   for (const [geo, mat] of [[rock, new THREE.MeshStandardMaterial({ map: tex('concrete'), roughness: 0.95 })], [brick, new THREE.MeshStandardMaterial({ roughness: 0.9 })], [beam, new THREE.MeshStandardMaterial({ map: tex('concrete'), roughness: 0.9 })], [rebar, new THREE.MeshStandardMaterial({ color: 0x5a3a2a, roughness: 0.7, metalness: 0.4 })], [slab, new THREE.MeshStandardMaterial({ map: tex('concrete'), roughness: 0.95 })]]) {
-    const m = new THREE.InstancedMesh(geo, mat, Math.round(cap / 5)); m.count = 0; m.frustumCulled = false; m.castShadow = Q.level === 'alta'; m.receiveShadow = true; m.userData = {}; group.add(m); rd.push(m);
+    const m = new THREE.InstancedMesh(geo, mat, Math.round(cap / 5)); m.count = 0; m.frustumCulled = false; m.castShadow = Q.hi; m.receiveShadow = true; m.userData = {}; group.add(m); rd.push(m);
   }
   RUBD = { meshes: rd, n: [0, 0, 0, 0, 0] };
   { // flying chunks: thousands of broken pieces of every size, thrown out by blasts and shed by collapsing buildings, that land, bounce and stay
-    const cap = Q.level === 'alta' ? 16000 : Q.level === 'media' ? 8000 : 3000, mat = new THREE.MeshStandardMaterial({ map: tex('concrete'), roughness: 0.96, flatShading: true });
-    const mesh = new THREE.InstancedMesh(chunkGeo(1, 0.24, 0.62), mat, cap); mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = Q.level === 'alta'; mesh.receiveShadow = true; mesh.userData = {};
+    const cap = Q.ultra ? 28000 : Q.hi ? 16000 : Q.level === 'media' ? 8000 : 3000, mat = new THREE.MeshStandardMaterial({ map: tex('concrete'), roughness: 0.96, flatShading: true });
+    const mesh = new THREE.InstancedMesh(chunkGeo(1, 0.24, 0.62), mat, cap); mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = Q.hi; mesh.receiveShadow = true; mesh.userData = {};
     for (let i = 0; i < cap; i++) { mesh.setMatrixAt(i, ZERO_M); mesh.setColorAt(i, _c.set(0x999999)); } mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); group.add(mesh);
-    CH = { mesh, cap, next: 0, P: new Float32Array(cap * 3), V: new Float32Array(cap * 3), W: new Float32Array(cap * 3), R: new Float32Array(cap * 4), S: new Float32Array(cap * 3), T: new Float32Array(cap), st: new Uint8Array(cap), act: [], budget: 0, k: Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.55 : 0.25 };
+    CH = { mesh, cap, next: 0, P: new Float32Array(cap * 3), V: new Float32Array(cap * 3), W: new Float32Array(cap * 3), R: new Float32Array(cap * 4), S: new Float32Array(cap * 3), T: new Float32Array(cap), st: new Uint8Array(cap), act: [], budget: 0, k: Q.ultra ? 1.5 : Q.hi ? 1 : Q.level === 'media' ? 0.55 : 0.25 };
   }
 }
 let RUBD = null, CH = null; const HEAPS = [];
@@ -784,7 +789,7 @@ function chunkGeo(seg, amp, cut) {
   g.computeVertexNormals(); return g;
 }
 function scatterRubble(x, z, w, d, h, col) {
-  if (!RUBD) return; const dens = Q.level === 'alta' ? 1.1 : Q.level === 'media' ? 1.8 : 3, n = clamp(Math.round(w * d / dens), 8, Q.level === 'alta' ? 620 : Q.level === 'media' ? 360 : 180), big = clamp(Math.min(w, d) / 9, 0.22, 1);
+  if (!RUBD) return; const dens = Q.ultra ? 0.75 : Q.hi ? 1.1 : Q.level === 'media' ? 1.8 : 3, n = clamp(Math.round(w * d / dens), 8, Q.ultra ? 950 : Q.hi ? 620 : Q.level === 'media' ? 360 : 180), big = clamp(Math.min(w, d) / 9, 0.22, 1);
   for (let k = 0; k < n; k++) {
     const u = rnd(), t = u < 0.4 ? 0 : u < 0.6 ? 1 : u < 0.74 ? 2 : u < 0.84 ? 3 : 4, M = RUBD.meshes[t], i = RUBD.n[t]++ % M.instanceMatrix.count;
     const a = rr(0, 6.283), r = Math.pow(rnd(), 0.6) * 0.62, px = x + Math.cos(a) * r * w, pz = z + Math.sin(a) * r * d, surf = h * Math.sqrt(Math.max(0, 1 - (r / 0.5) ** 2)) * 0.8; /* r: 0.5 is the foot of the heap, beyond it pieces lie scattered on the street */
@@ -1048,7 +1053,7 @@ function cellsPool(kind) {
 const BDET = { meshes: [], mat: null };
 export function buildDetails(group, fx = 0, fz = 0) {
   for (const m of BDET.meshes) { m.geometry.dispose(); } BDET.meshes = [];
-  const cap = Q.level === 'alta' ? 110000 : Q.level === 'media' ? 56000 : 0; if (!cap) return;
+  const cap = Q.ultra ? 170000 : Q.hi ? 110000 : Q.level === 'media' ? 56000 : 0; if (!cap) return;
   const hsh = (a, b, c = 0) => { const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return s - Math.floor(s); };
   const cells = new Map(); let total = 0; const col = new THREE.Color();
   const plan = (b, lite) => { // list of [x, y, z, w, h, d, colour factor or hex, roof?]; lite = far from the action: just the silhouette pieces
@@ -1102,7 +1107,7 @@ export function buildDetails(group, fx = 0, fz = 0) {
       for (const d of L) { if (d[7] && r0 < 0) r0 = i; _m.compose(_v.set(d[0], d[1], d[2]), _q.identity(), _s.set(d[3], d[4], d[5])); mesh.setMatrixAt(i, _m);
         if (d[6] < 0) col.copy(b.col).multiplyScalar(-d[6]); else col.set(d[6]); mesh.setColorAt(i, col); i++; }
       b.det = { mesh, f0, r0: r0 < 0 ? i : r0, r1: i }; }
-    mesh.castShadow = Q.level === 'alta'; mesh.receiveShadow = true; mesh.userData = {}; mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; mesh.computeBoundingSphere(); group.add(mesh); BDET.meshes.push(mesh); }
+    mesh.castShadow = Q.hi; mesh.receiveShadow = true; mesh.userData = {}; mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; mesh.computeBoundingSphere(); group.add(mesh); BDET.meshes.push(mesh); }
 }
 function hideDetail(b, roof) { const d = b.det; if (!d) return; const a = roof ? d.r0 : d.f0, e = roof ? d.r1 : d.r0; for (let i = a; i < e; i++) { d.mesh.setMatrixAt(i, ZERO_M); dirty(d.mesh, i); } if (roof) d.r1 = d.r0; else d.f0 = d.r0; }
 function hideBuildingInstance(b) { const S = BSETS[b.kind]; S.mesh.setMatrixAt(b.idx, ZERO_M); dirty(S.mesh, b.idx); hideParapet(b); }
@@ -1217,7 +1222,7 @@ function crushRow(b, j) {
     shatter(_cc.x, _cc.y, _cc.z, C.cw * 0.45, C.ch * 0.4, C.cd * 0.45, _v.x * (ext ? rr(3, 8) : 1), rr(-2, 2), _v.z * (ext ? rr(3, 8) : 1), 3, b.col, clamp(C.cw * C.ch * C.cd * 0.35, 8, 30), Math.max(C.cw, C.cd) * 0.55, ext ? 0.08 : 0.04);
     if (ext && rnd() < 0.5) SMK.spawn({ x: _cc.x + _v.x * C.cw * 0.5, y: _cc.y, z: _cc.z + _v.z * C.cd * 0.5, vx: _v.x * rr(9, 18), vy: rr(-0.5, 1.5), vz: _v.z * rr(9, 18), life: rr(12, 30), s0: C.ch * 0.5, s1: C.ch * rr(2, 3.4), c0: [0.66, 0.61, 0.53, 0.8], c1: [0.72, 0.67, 0.59, 0], tile: ri(0, 1), drag: 0.8, wind: 1 }); }
   if (b.cloud && n && near && SMK.free() > 600) { /* each storey the tower crushes blows a skirt of dust out of every side */
-    const y = b.y + C.ch * (j + 0.5), m = Math.round(clamp(Math.sqrt(b.w * b.d) / 6, 4, 12) * (Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.6 : 0.35));
+    const y = b.y + C.ch * (j + 0.5), m = Math.round(clamp(Math.sqrt(b.w * b.d) / 6, 4, 12) * (Q.ultra ? 1.3 : Q.hi ? 1 : Q.level === 'media' ? 0.6 : 0.35));
     for (let s = 0; s < m; s++) { const a = s / m * 6.283 + rr(-0.3, 0.3), ex = Math.cos(a), ez = Math.sin(a), rx = b.w * 0.5, rz = b.d * 0.5, t = 1 / Math.max(Math.abs(ex) / rx, Math.abs(ez) / rz), sp = rr(10, 24), cc = rr(0.58, 0.68);
       SMK.spawn({ x: b.x + ex * t, y: y + rr(-1, 1) * C.ch, z: b.z + ez * t, vx: ex * sp, vy: rr(-2.5, 1), vz: ez * sp, drag: 0.55, life: rr(50, 110), s0: C.ch * rr(1.5, 2.5), s1: C.ch * rr(6, 11), c0: [cc, cc * 0.98, cc * 0.93, 0.8], c1: [cc * 1.08, cc * 1.06, cc, 0], tile: ri(0, 1), wind: 0.4 }); }
   }
@@ -1386,7 +1391,7 @@ function heapPush(H, key, val) { let i = H.n++; while (i > 0) { const p = (i - 1
 function heapPop(H) { const top = H.v[0], key = H.k[--H.n], val = H.v[H.n]; let i = 0; for (;;) { let c = 2 * i + 1; if (c >= H.n) break; if (c + 1 < H.n && H.k[c + 1] < H.k[c]) c++; if (H.k[c] >= key) break; H.k[i] = H.k[c]; H.v[i] = H.v[c]; i = c; } H.k[i] = key; H.v[i] = val; return top; }
 function bigCloud(b, delay = 0) {
   if (b.cloud || b.parentB || CLOUDS.length >= 5) return; const h = b.h, V = b.w * b.d * h; if (h < 20 || V < 8000) return; b.cloud = true; /* a nuke flattening a whole district makes its own dust: no more than five street clouds at once */
-  const lvl = Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.6 : 0.3, foot = Math.sqrt(b.w * b.d);
+  const lvl = Q.ultra ? 1.3 : Q.hi ? 1 : Q.level === 'media' ? 0.6 : 0.3, foot = Math.sqrt(b.w * b.d);
   const Rmax = clamp(5.5 * h + 3 * foot, 140, 1400), g = clamp(Rmax / 150, 4, 8), half = Math.ceil(Rmax / g), n = half * 2 + 1, N = n * n;
   const x0 = b.x - half * g, z0 = b.z - half * g, gy0 = W.H(b.x, b.z), Hc0 = clamp(0.45 * h + 12, 16, 150);
   const occ = new Uint8Array(N); /* 0 street or open ground, 1 low houses the dust climbs over, 2 towers or high ground that stop it */
@@ -1628,6 +1633,7 @@ export function shrinkRubble(b, k) { if (b.rIdx === undefined || !RUB) return; R
 /* =================== blasts & shockwaves =================== */
 function distToBox(p, b) { const dx = Math.max(b.x0 - p.x, 0, p.x - b.x1), dy = Math.max(b.y0 - p.y, 0, p.y - b.y1), dz = Math.max(b.z0 - p.z, 0, p.z - b.z1); return Math.sqrt(dx * dx + dy * dy + dz * dz); }
 export function blast(p, R, o = {}) {
+  if (FX.onBlast && !o.secondary) FX.onBlast(p, R, o);
   const power = o.power ?? 1, Rq = R * 2.2;
   W.grid.query(p.x - Rq, p.z - Rq, p.x + Rq, p.z + Rq, (b) => {
     const d = distToBox(p, b); if (d > Rq) return;
@@ -1720,6 +1726,8 @@ function testHit(b, x, y, z) {
   if (P.t.core) return Math.hypot(x - P.x, z - P.z) < P.t.core;
   return true;
 }
+// battle: the simulation decided a building is gone (shelled flat, stormed and burnt out): bring the real one down
+export function knockDown(b, p) { if (!b || b.st === 'gone' || b.st === 'sinking' || b.blk) return; const q = p || new THREE.Vector3(b.x, b.y + 2, b.z); if (b.cells || voxelize(b)) collapseAll(b, q); else cheapCollapse(b, q); }
 export function hitWorld(x, y, z) { return W.grid ? W.grid.hit(x, y, z, testHit) : null; }
 
 /* =================== per-frame =================== */

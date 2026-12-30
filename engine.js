@@ -39,12 +39,17 @@ export const isTouch = matchMedia('(pointer:coarse)').matches;
 const PRESETS = {
   alta: { ao: 14, post: true, bloom: true, msaa: 4, shadow: 4096, pr: isTouch ? 1.6 : 2, smoke: 11000, add: 4000, debris: 560, cells: 32000, veg: 1, lod: 1400, taps: 24, dof: true, rays: true, label: 'Alta' },
   media: { ao: 8, post: true, bloom: true, msaa: 2, shadow: 2048, pr: isTouch ? 1.25 : 1.5, smoke: 7000, add: 2800, debris: 340, cells: 18000, veg: 0.72, lod: 900, taps: 12, dof: true, rays: false, label: 'Media' },
+  // PC only: a desktop graphics card has the memory and the fill rate for a sharper picture, longer shadows, denser woods and far more of everything
+  ultra: { ao: 32, post: true, bloom: true, msaa: 4, shadow: 8192, pr: Math.min(2, Math.max(1.5, devicePixelRatio || 1)), smoke: 18000, add: 6500, debris: 900, cells: 48000, veg: 1.6, lod: 2600, taps: 32, dof: true, rays: true, label: 'Ultra' },
   bassa: { ao: 0, post: false, bloom: false, msaa: 0, shadow: 1024, pr: 1, smoke: 3600, add: 1600, debris: 160, cells: 9000, veg: 0.45, lod: 450, taps: 0, dof: false, rays: false, label: 'Bassa' },
 };
-const savedQ = (() => { try { return localStorage.getItem('filoguidato-q'); } catch (e) { return null; } })();
+const savedQ = (() => { try { const q = localStorage.getItem('filoguidato-q'); return q === 'ultra' && isTouch ? null : q; } catch (e) { return null; } })();
 export const Q = Object.assign({ level: 'auto' }, PRESETS[savedQ && PRESETS[savedQ] ? savedQ : isTouch ? 'media' : 'alta']);
 Q.level = savedQ && PRESETS[savedQ] ? savedQ : isTouch ? 'media' : 'alta';
-export function setQuality(l) { Object.assign(Q, PRESETS[l]); Q.level = l; try { localStorage.setItem('filoguidato-q', l); } catch (e) {} sun.shadow.mapSize.set(Q.shadow, Q.shadow); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } makePost(); }
+Object.defineProperty(Q, 'hi', { get() { return this.level === 'alta' || this.level === 'ultra'; } }); // alta and up
+Object.defineProperty(Q, 'ultra', { get() { return this.level === 'ultra'; } });
+Object.defineProperty(Q, 'k', { get() { return this.level === 'ultra' ? 1.6 : this.level === 'alta' ? 1 : this.level === 'media' ? 0.55 : 0.25; } }); // how much of everything
+export function setQuality(l) { Object.assign(Q, PRESETS[l]); Q.level = l; try { localStorage.setItem('filoguidato-q', l); } catch (e) {} sun.shadow.mapSize.set(Q.shadow, Q.shadow); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } { const fs = Q.ultra ? 8192 : Q.hi ? 4096 : 2048; sunFar.shadow.mapSize.set(fs, fs); if (sunFar.shadow.map) { sunFar.shadow.map.dispose(); sunFar.shadow.map = null; } } makePost(); }
 
 /* ---------------- atmosphere: height fog with sun scattering, used by every material ---------------- */
 THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\n varying float vFogDepth; varying vec3 vFogWP;\n#endif';
@@ -93,7 +98,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-const ANI = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+const ANI = Math.min(Q.ultra ? 16 : 8, renderer.capabilities.getMaxAnisotropy());
 export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(70, 1, 0.3, 12000);
 camera.rotation.order = 'YXZ';
@@ -269,7 +274,7 @@ function makePost() {
 export function setRenderSize(w, h, pr) {
   renderer.setPixelRatio(pr); renderer.setSize(w, h, false);
   postW = Math.max(16, Math.round(w * pr)); postH = Math.max(16, Math.round(h * pr));
-  if (aoRT) { aoRT.setSize(Math.max(16, postW >> 1), Math.max(16, postH >> 1)); aoMat.uniforms.res.value.set(aoRT.width, aoRT.height); }
+  if (aoRT) { aoRT.setSize(Math.max(16, Q.ultra ? postW : postW >> 1), Math.max(16, Q.ultra ? postH : postH >> 1)); /* ultra: ambient occlusion at full resolution */ aoMat.uniforms.res.value.set(aoRT.width, aoRT.height); }
   if (sceneRT) { sceneRT.setSize(postW, postH); dofRT.setSize(postW, postH); partRT.setSize(postW, postH); bloomPass.setSize(postW, postH); dofMat.uniforms.res.value.set(postW, postH); finalMat.uniforms.uAspect.value = postW / postH; }
 }
 export function renderFrame(time = 0, zoom = false) {
@@ -701,6 +706,49 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
 }
 // woods: where they stand inside the map (a small mask painted when the map is built), how thick they are beyond it, where the tree line runs, their colour
 const _noFor = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); _noFor.needsUpdate = true;
+// Campi irregolari: lo stesso disegno nello shader del terreno (FIELD_GLSL) e qui, perché siepi e filari stiano proprio sui confini dipinti.
+// Interi a 32 bit con lo stesso mescolamento in JavaScript e in GLSL: stessi numeri, stessi confini.
+const fhsh = (x, y) => { x = (x + 65536) >>> 0; y = (y + 65536) >>> 0; let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) >>> 0; h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0; return (h ^ (h >>> 16)) >>> 0; };
+const fh1 = (x, y) => (fhsh(Math.floor(x), Math.floor(y)) & 16777215) / 16777216;
+const fvn = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), a = fh1(ix, iy), b = fh1(ix + 1, iy), c = fh1(ix, iy + 1), d = fh1(ix + 1, iy + 1), ab = a + (b - a) * ux; return ab + (c + (d - c) * ux - ab) * uy; };
+export function fieldAt(x, z) { // -> { td: metri al confine del campo, ph: coltura, hg: confine con siepe, est: tenuta, cx, cy: appezzamento }
+  // Come nelle campagne europee: grandi appezzamenti dai bordi morbidi (strade, fossi), ognuno diviso in strisce lunghe e strette o larghe,
+  // orientate a modo suo, tagliate di traverso a lunghezze diverse; qua e là due strisce vicine restano un campo solo.
+  const sA = 0.8 + 0.5 * fvn(x / 3100 + 41, z / 3100 + 41), wx = x + (fvn(x / 520 + 3, z / 520 + 3) - 0.5) * 110, wz = z + (fvn(x / 520 + 9, z / 520 + 9) - 0.5) * 110;
+  const Gs = 720 * sA, qx = wx / Gs, qz = wz / Gs, ix = Math.floor(qx), iz = Math.floor(qz), fx = qx - ix, fz = qz - iz;
+  let f1 = 8, f2 = 8, bx = ix, bz = iz;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const h = fhsh(ix + i, iz + j), rx = i + (h & 65535) / 65536 * 0.8 + 0.1 - fx, rz = j + (h >>> 16) / 65536 * 0.8 + 0.1 - fz, dd = rx * rx + rz * rz; if (dd < f1) { f2 = f1; f1 = dd; bx = ix + i; bz = iz + j; } else if (dd < f2) f2 = dd; }
+  const tdB = (Math.sqrt(f2) - Math.sqrt(f1)) * Gs * 0.5, bh = fhsh(bx, bz) & 1023;
+  const rB = fh1(bx + 21, bz + 4) * 3.14159, wB = 24 + 80 * fh1(bx + 5, bz + 17) * fh1(bx + 8, bz + 2), c = Math.cos(rB), s = Math.sin(rB), u = c * wx + s * wz, v = -s * wx + c * wz;
+  const jit = (k) => (fh1(k, bh + 31) - 0.5) * wB * 0.55;
+  let k = Math.floor(v / wB), b0 = k * wB + jit(k); if (v < b0) { k -= 1; b0 = k * wB + jit(k); }
+  let b1 = (k + 1) * wB + jit(k + 1); if (v > b1) { k += 1; b0 = b1; b1 = (k + 1) * wB + jit(k + 1); }
+  const tdV = Math.min(v - b0, b1 - v), L = 150 + 420 * fh1(k, bh + 57), uu = (u + fh1(k, bh + 73) * L) / L, iu = Math.floor(uu), fu = (uu - iu) * L;
+  const tdU = fh1(k, bh + 91) < 0.22 ? 1e4 : Math.min(fu, L - fu), td = Math.min(tdB, tdV, tdU);
+  const hg = (tdB <= Math.min(tdV, tdU) ? fh1(bx + 13, bz + 5) < 0.75 : fh1(k, bh + 13) < (tdV < tdU ? 0.22 : 0.12)) && fvn(x / 1800 + 77, z / 1800 + 77) >= 0.35;
+  const bk = tdB <= Math.min(tdV, tdU) ? 0 : tdV < tdU ? 1 : 2; // 0 = confine dell'appezzamento, 1 = fra due strisce, 2 = taglio di traverso
+  return { td, ph: fh1(k * 131 + iu, bh + 3), hg, est: fh1(bx + 3, bz + 11), cx: bx, cy: bz, bk, hr: bk === 0 ? fh1(bx + 13, bz + 5) : fh1(k, bh + 13), ang: rB };
+}
+const FIELD_GLSL = `
+uint fhsh(ivec2 p) { uint x = uint(p.x + 65536), y = uint(p.y + 65536); uint h = x * 374761393u + y * 668265263u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
+float fh1(vec2 p) { return float(fhsh(ivec2(floor(p))) & 16777215u) / 16777216.0; }
+float fvn(vec2 x) { vec2 i = floor(x), f = fract(x), u = f * f * (3.0 - 2.0 * f); return mix(mix(fh1(i), fh1(i + vec2(1.0, 0.0)), u.x), mix(fh1(i + vec2(0.0, 1.0)), fh1(i + vec2(1.0, 1.0)), u.x), u.y); }
+vec4 fieldAt(vec2 P) { // appezzamenti e strisce: lo stesso disegno di fieldAt in engine.js
+  float sA = 0.8 + 0.5 * fvn(P / 3100.0 + 41.0); vec2 Wp = P + (vec2(fvn(P / 520.0 + 3.0), fvn(P / 520.0 + 9.0)) - 0.5) * 110.0;
+  float Gs = 720.0 * sA; vec2 Qf = Wp / Gs, ci = floor(Qf), cf = Qf - ci, cid = ci; float f1 = 8.0, f2 = 8.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 g = vec2(float(i), float(j)); uint h = fhsh(ivec2(ci + g)); vec2 r = g + vec2(float(h & 65535u), float(h >> 16u)) / 65536.0 * 0.8 + 0.1 - cf; float dd = dot(r, r); if (dd < f1) { f2 = f1; f1 = dd; cid = ci + g; } else if (dd < f2) f2 = dd; }
+  float tdB = (sqrt(f2) - sqrt(f1)) * Gs * 0.5, bh = float(fhsh(ivec2(cid)) & 1023u);
+  float rB = fh1(cid + vec2(21.0, 4.0)) * 3.14159, wB = 24.0 + 80.0 * fh1(cid + vec2(5.0, 17.0)) * fh1(cid + vec2(8.0, 2.0)), c = cos(rB), s = sin(rB), u = c * Wp.x + s * Wp.y, v = -s * Wp.x + c * Wp.y;
+  float k = floor(v / wB), b0 = k * wB + (fh1(vec2(k, bh + 31.0)) - 0.5) * wB * 0.55;
+  if (v < b0) { k -= 1.0; b0 = k * wB + (fh1(vec2(k, bh + 31.0)) - 0.5) * wB * 0.55; }
+  float b1 = (k + 1.0) * wB + (fh1(vec2(k + 1.0, bh + 31.0)) - 0.5) * wB * 0.55;
+  if (v > b1) { k += 1.0; b0 = b1; b1 = (k + 1.0) * wB + (fh1(vec2(k + 1.0, bh + 31.0)) - 0.5) * wB * 0.55; }
+  float tdV = min(v - b0, b1 - v), L = 150.0 + 420.0 * fh1(vec2(k, bh + 57.0)), uu = (u + fh1(vec2(k, bh + 73.0)) * L) / L, iu = floor(uu), fu = (uu - iu) * L;
+  float tdU = fh1(vec2(k, bh + 91.0)) < 0.22 ? 1e4 : min(fu, L - fu), td = min(tdB, min(tdV, tdU));
+  float hg = (tdB <= min(tdV, tdU) ? step(fh1(cid + vec2(13.0, 5.0)), 0.75) : step(fh1(vec2(k, bh + 13.0)), tdV < tdU ? 0.22 : 0.12)) * step(0.35, fvn(P / 1800.0 + 77.0));
+  return vec4(td, fh1(vec2(k * 131.0 + iu, bh + 3.0)), hg, fh1(cid + vec2(3.0, 11.0)));
+}
+`;
 export const FOREST = { tex: { value: _noFor }, p: { value: new THREE.Vector4(1000, 0, 1e9, 1e9) }, c: { value: new THREE.Color(0.05, 0.09, 0.045) }, land: { value: 0 } }; // land: how much of the open country is farmed
 export const ALT = { value: new THREE.Vector4(1e9, 1e9, 1e9, 1e9) }, ALTR = { value: new THREE.Vector4(1e9, 1e9, 1e9, 1e9) }; // metres above which bare rock, then snow, take over (start, full, start, full): inside the map, and on the land beyond it
 export function terrainMat(map, ring = false) {
@@ -710,7 +758,7 @@ export function terrainMat(map, ring = false) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.detail = { value: det }; sh.uniforms.uSnow = SNOW; sh.uniforms.uSand = SAND; sh.uniforms.uRock = ROCK; Object.assign(sh.uniforms, ssrUniforms(), { uWet: WET, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, tForest: FOREST.tex, uForP: FOREST.p, uForC: FOREST.c, uLand: FOREST.land, uAlt: ring ? ALTR : ALT });
     sh.vertexShader = 'varying vec3 vWP2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWP2 = (modelMatrix * vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader = SSR_GLSL + '\nuniform sampler2D detail, tForest; uniform float uSnow, uSand, uWet; uniform vec3 uSkyT, uSkyH, uSunW, uForC; uniform vec4 uRock, uForP, uAlt; uniform float uLand; varying vec3 vWP2; float tPaved = 0.0, tWorn = 0.0, tPud = 0.0, tSteep = 0.0, tBig = 0.5, tSnowK = 0.0, tUp = 1.0;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.86 - 0.3 * tWorn, tPaved); roughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * uWet), 0.05, tPud);').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    sh.fragmentShader = SSR_GLSL + FIELD_GLSL + '\nuniform sampler2D detail, tForest; uniform float uSnow, uSand, uWet; uniform vec3 uSkyT, uSkyH, uSunW, uForC; uniform vec4 uRock, uForP, uAlt; uniform float uLand; varying vec3 vWP2; float tPaved = 0.0, tWorn = 0.0, tPud = 0.0, tSteep = 0.0, tBig = 0.5, tSnowK = 0.0, tUp = 1.0;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.86 - 0.3 * tWorn, tPaved); roughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * uWet), 0.05, tPud);').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       if (tPud > 0.01) { // standing water mirrors the sky and whatever stands or burns beyond it
         vec3 Vw = normalize(vWP2 - cameraPosition); vec2 rp = (texture2D(detail, vWP2.xz / 1.3).rg - 0.5) * 0.03; vec3 Nw = normalize(vec3(rp.x, 1.0, rp.y)); vec3 Rw = reflect(Vw, Nw);
         float fr = 0.03 + 0.97 * pow(1.0 - max(dot(-Vw, Nw), 0.0), 5.0); vec3 sk = mix(uSkyH, uSkyT, pow(max(Rw.y, 0.0), 0.45));
@@ -727,19 +775,18 @@ export function terrainMat(map, ring = false) {
       { // open ground seen from afar: no field is one colour. Dry and green stretches, plots that differ from their neighbours, cover worn through to the earth, and the tracks that run between the plots
         float mx0 = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mn0 = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
         tSoil = (1.0 - (1.0 - smoothstep(0.035, 0.1, mx0 - mn0)) * (1.0 - smoothstep(0.3, 0.5, mx0))) * (1.0 - tSteep) * (1.0 - uSnow) * smoothstep(0.02, 0.07, mx0 - mn0);
-        float wv = (d4 - 0.5) * 30.0, fa = (q1.x + wv) / 340.0, fb = (q1.y - wv * 0.7) / 520.0; // plot boundaries: straight, at right angles, with only the wobble a ploughman leaves
-        float td = min(abs(fract(fa + 0.5) - 0.5) * 340.0, abs(fract(fb + 0.5) - 0.5) * 520.0), fw = fwidth(td), fwb = fwidth(fb) * 520.0; // metres to the nearest plot boundary: that is where the track runs
         if (tSoil > 0.01) {
+        vec4 FA = fieldAt(vWP2.xz); float td = FA.x, fw = fwidth(td); // metres to the nearest plot boundary: that is where the track runs
         float veg = smoothstep(-0.02, 0.05, diffuseColor.g - diffuseColor.b - 0.6 * max(diffuseColor.r - diffuseColor.g, 0.0)); // grass and crops, not sand
-        float plot = fract(sin(dot(floor(vec2(fa, fb)), vec2(91.7, 37.3))) * 43758.5453);
+        float plot = FA.w;
         vec3 tone = mix(mix(vec3(1.06, 1.02, 0.95), vec3(1.1, 1.03, 0.84), veg), mix(vec3(0.93, 0.95, 0.96), vec3(0.88, 0.98, 0.88), veg), smoothstep(0.3, 0.7, d4 * 0.7 + d2 * 0.3)) * mix(vec3(1.0), 0.88 + 0.24 * vec3(plot, fract(plot * 7.3) * 0.6 + 0.4 * plot, fract(plot * 3.1)), veg * 0.8);
         diffuseColor.rgb *= mix(vec3(1.0), tone, tSoil);
         { // farmed country: each plot under its own crop — ripening grain, fresh plough, root crops, hay — with hedges along some of the boundaries. Only on gentle ground, and not at the observer's feet, where the real grass stands
           float fk = uLand * veg * tSoil * (1.0 - smoothstep(0.03, 0.12, 1.0 - tUp)) * smoothstep(140.0, 460.0, distance(vWP2, cameraPosition));
-          if (fk > 0.01) { vec2 pc = floor(vec2(fa, fb) * 2.0); float ph = fract(sin(dot(pc, vec2(37.7, 91.3))) * 24634.63), lum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) / 0.3;
+          if (fk > 0.01) { float ph = FA.y, lum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) / 0.3;
             vec3 crop = ph < 0.34 ? diffuseColor.rgb : (ph < 0.52 ? vec3(0.56, 0.47, 0.2) : ph < 0.68 ? vec3(0.33, 0.25, 0.165) : ph < 0.86 ? vec3(0.13, 0.26, 0.085) : vec3(0.42, 0.47, 0.21)) * clamp(lum, 0.7, 1.3) * (0.86 + 0.28 * d2);
             diffuseColor.rgb = mix(diffuseColor.rgb, crop, fk * 0.8);
-            float hb = abs(fract(fb * 2.0 + 0.5) - 0.5) * 260.0, hw = fwb, hedge = (1.0 - smoothstep(2.5, 5.0, hb + (d1 - 0.5) * 3.0)) * step(0.45, fract(ph * 5.3 + floor(fa * 2.0) * 0.37)) * (1.0 - smoothstep(4.0, 12.0, hw));
+            float hedge = (1.0 - smoothstep(2.5, 5.0, FA.x + (d1 - 0.5) * 3.0)) * FA.z * (1.0 - smoothstep(4.0, 12.0, fw));
             diffuseColor.rgb = mix(diffuseColor.rgb, uForC * 1.5 * (0.6 + 0.8 * d3), hedge * fk); } }
         vec3 earth = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) * vec3(1.22, 1.0, 0.76);
         float bare = smoothstep(0.52, 0.68, d2 * 0.55 + d1 * 0.2 + d4 * 0.25) * tSoil; diffuseColor.rgb = mix(diffuseColor.rgb, earth, bare * mix(0.28, 0.7, veg));
@@ -822,7 +869,7 @@ export const sky = (() => {
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
       uSun: { value: new V3(0, 1, 0) }, uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSunCol: { value: new THREE.Color() },
-      uSteps: { value: Q.level === 'alta' ? 16 : Q.level === 'media' ? 10 : 6 }, uCloud: { value: 0.4 }, uCloudCol: { value: new THREE.Color() }, uCloudDark: { value: new THREE.Color() }, uStars: { value: 0 }, uTime: { value: 0 }, uCloudScale: { value: 1 }, uSunDisk: { value: 1 }, uHaze: { value: 0 },
+      uSteps: { value: Q.ultra ? 28 : Q.hi ? 16 : Q.level === 'media' ? 10 : 6 }, uCloud: { value: 0.4 }, uCloudCol: { value: new THREE.Color() }, uCloudDark: { value: new THREE.Color() }, uStars: { value: 0 }, uTime: { value: 0 }, uCloudScale: { value: 1 }, uSunDisk: { value: 1 }, uHaze: { value: 0 },
     },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `
@@ -902,7 +949,7 @@ scene.add(sun, sun.target);
 // second, wide shadow map for everything outside the sharp one: the far city keeps its long shadows. It gives no light of its own:
 // the sun's shader takes its shadow from this map wherever the near one does not reach (see the patched chunk below).
 export const sunFar = new THREE.DirectionalLight(0x000000, 0);
-sunFar.castShadow = true; sunFar.shadow.mapSize.set(Q.level === 'alta' ? 4096 : 2048, Q.level === 'alta' ? 4096 : 2048); sunFar.shadow.bias = -0.0015; sunFar.shadow.normalBias = 3; sunFar.shadow.autoUpdate = false;
+sunFar.castShadow = true; sunFar.shadow.mapSize.set(Q.ultra ? 8192 : Q.hi ? 4096 : 2048, Q.ultra ? 8192 : Q.hi ? 4096 : 2048); sunFar.shadow.bias = -0.0015; sunFar.shadow.normalBias = 3; sunFar.shadow.autoUpdate = false;
 scene.add(sunFar, sunFar.target);
 { const C = THREE.ShaderChunk, old = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
   if (C.lights_fragment_begin.includes(old)) C.lights_fragment_begin = C.lights_fragment_begin.replace(old, `
@@ -958,7 +1005,7 @@ export function focusShadow(center, radius) {
 let farC = null, farT = 0;
 export const FARS = { dirty: false }; // set when something big changes far away (a building comes down): the wide shadow map is redrawn at once
 export function focusFar(center, dt, force) { // the wide map moves in big steps and is redrawn every few seconds, so collapsed buildings lose their shadows too
-  if (!sunFar.castShadow) return; const R = 3400, st = 500, cx = Math.round(center.x / st) * st, cz = Math.round(center.z / st) * st; farT -= dt;
+  if (!sunFar.castShadow) return; const R = Q.ultra ? 4800 : 3400, st = 500, cx = Math.round(center.x / st) * st, cz = Math.round(center.z / st) * st; farT -= dt;
   if (!force && !FARS.dirty && farC && farC.x === cx && farC.z === cz && farT > 0) return; farC = { x: cx, z: cz }; farT = 15; FARS.dirty = false;
   const cam = sunFar.shadow.camera; sunFar.target.position.set(cx, 0, cz); sunFar.position.set(cx + sunDir.x * 5000, sunDir.y * 5000, cz + sunDir.z * 5000);
   if (cam.right !== R) { cam.left = -R; cam.right = R; cam.top = R; cam.bottom = -R; cam.near = 100; cam.far = 11000; cam.updateProjectionMatrix(); }
@@ -996,9 +1043,9 @@ const RELIEF = { arab: { ter: 0.7, step: 40, gul: 12, rid: 70 }, africa: { ter: 
 /* ---------------- terrain ---------------- */
 export function buildTerrain(M) {
   // more lines than before, and only gently gathered: the far ground must never be coarser than the old even grid, or banks and ridges break into teeth
-  const low = Q.level === 'bassa', N = Math.round(M.seg * (low ? 1 : M.focus ? 1.5 : 1.3)), KD = low ? 1.2 : M.focus ? 2.5 : 1.5, S = M.size, half = S / 2, N1 = N + 1;
+  const low = Q.level === 'bassa', N = Math.round(M.seg * (low ? 1 : Q.ultra ? (M.focus ? 2.2 : 2) : M.focus ? 1.5 : 1.3)), KD = low ? 1.2 : M.focus ? 2.5 : 1.5, S = M.size, half = S / 2, N1 = N + 1;
   // the ground texture is painted first: painting lays out the town, and the terrain then knows where the roads run
-  const TW = Q.level === 'alta' ? (M.texSize || 2048) * (M.texHi ? 2 : 1) : (M.texSize || 2048), cv = mkCanvas(TW, TW), g = cv.getContext('2d');
+  const TW = Math.min(renderer.capabilities.maxTextureSize, Q.ultra ? (M.texSize || 2048) * (M.texHi ? 4 : 2) : Q.hi ? (M.texSize || 2048) * (M.texHi ? 2 : 1) : (M.texSize || 2048)), cv = mkCanvas(TW, TW), g = cv.getContext('2d');
   const toPx = (x, z) => [(x + half) / S * TW, (z + half) / S * TW];
   M.paint(g, TW, toPx, S / TW);
   const F = M.focus || { x: 0, z: 0, r: S * 0.14 }, AX = terrainAxis(N, half, clamp(F.x, -half, half), F.r, KD), AZ = terrainAxis(N, half, clamp(F.z, -half, half), F.r, KD), XS = AX.X, ZS = AZ.X;

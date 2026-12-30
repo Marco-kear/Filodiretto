@@ -1,6 +1,6 @@
 // mapgen.js — seven more battlefields built by one city generator: harbour, metropolis, mountain town, oasis,
 // air base, refinery, suburbs. Each has streets and squares for crowds and traffic, weapons depots, a camera post.
-import { THREE, V3, W, fbm, h2, rr, ri, rnd, pick, clamp, lerp, sstep, seed, stdMat, Q } from './engine.js';
+import { THREE, V3, W, fbm, h2, rr, ri, rnd, pick, clamp, lerp, sstep, seed, stdMat, Q, fieldAt, FOREST } from './engine.js';
 import { addBuilding, addProp, LISTS as WLIST } from './world.js';
 import { noisePaint, mixc, strokePath, roofKit, cityPlot, plantTree, setPalette, wpick, veg, distToPolyline, catmull } from './maps.js';
 
@@ -15,14 +15,25 @@ const PAL_MUD = ['#c8a878', '#b89868', '#d0b088', '#a88858', '#c0a070'];
 /* ---------------- generic city: blocks, streets, districts ---------------- */
 function layoutCity(o) {
   // irregular grid: every street line has its own spacing; the whole town is gently bent so streets curve
-  const blocks = [], streets = [], set = new Set(); const n = Math.ceil(o.R / o.blk) + 1, A = o.warp ?? 20, lam = o.warpL ?? 900;
-  const xs = [], zs = []; for (let i = -n; i <= n + 1; i++) { xs[i + n] = o.cx + i * o.blk + (h2(i, 17) - 0.5) * o.blk * 0.38; zs[i + n] = o.cz + i * o.blk + (h2(29, i) - 0.5) * o.blk * 0.38; }
-  const X = (i) => xs[i + n], Z = (j) => zs[j + n];
-  const warp = (x, z) => [x + A * Math.sin(z / lam + 1.3) + A * 0.5 * Math.sin(z / (lam * 0.37) + 4.1), z + A * Math.sin(x / lam + 2.7) + A * 0.5 * Math.sin(x / (lam * 0.41))];
+  // Città organica (org): le vie piegano molto di più e non restano parallele (la piega di ognuna dipende anche da dove si è lungo
+  // l'altra), gli isolati hanno misure più diverse, qualche via secondaria manca (vicoli ciechi, isolati doppi) e due viali in
+  // diagonale, leggermente curvi, tagliano la griglia come le strade antiche che c'erano prima dei quartieri. Gli edifici restano
+  // paralleli agli assi: ogni isolato è il rettangolo che sta dentro il suo quadrilatero di vie piegate, e negli angoli restano slarghi.
+  const org = !!(o.organic || W.organic), blocks = [], streets = [], set = new Set(); const n = Math.ceil(o.R / o.blk) + 1, A = org ? Math.max(o.warp ?? 20, o.blk * 0.4) : o.warp ?? 20, lam = org ? Math.max(330, o.blk * 3.2) : o.warpL ?? 900, jit = org ? 0.58 : 0.38;
+  const xs = [], zs = []; for (let i = -n; i <= n + 1; i++) { xs[i + n] = o.cx + i * o.blk + (h2(i, 17) - 0.5) * o.blk * jit; zs[i + n] = o.cz + i * o.blk + (h2(29, i) - 0.5) * o.blk * jit; }
+  const X = (i) => xs[i + n], Z = (j) => zs[j + n], ph = org ? h2(Math.round(o.cx) + 3, Math.round(o.cz) + 11) * 6.283 : 0;
+  const warp = org ? (x, z) => [x + A * Math.sin(z / lam + 1.3 + ph) + A * 0.5 * Math.sin(z / (lam * 0.37) + 4.1 + x / (lam * 2.6)) + A * 0.3 * Math.sin((x + z) / (lam * 0.8) + ph), z + A * Math.sin(x / lam + 2.7 + ph) + A * 0.5 * Math.sin(x / (lam * 0.41) + z / (lam * 2.3)) + A * 0.3 * Math.sin((x - z) / (lam * 0.7) + 1)]
+    : (x, z) => [x + A * Math.sin(z / lam + 1.3) + A * 0.5 * Math.sin(z / (lam * 0.37) + 4.1), z + A * Math.sin(x / lam + 2.7) + A * 0.5 * Math.sin(x / (lam * 0.41))];
   o._warp = warp;
+  const diag = []; // i viali in diagonale: [punti, larghezza]
+  if (org && o.R > 380) for (let k = 0; k < (o.R > 800 ? 2 : 1); k++) { const a = (h2(k + 5, Math.round(o.cx) + 7) * 0.9 + 0.35 + k * 1.45) % 3.1416, bend = (h2(k, 91) - 0.5) * o.R * 0.5, off = (h2(k + 2, 55) - 0.5) * o.R * 0.5, pts = [];
+    for (let t = -1; t <= 1.001; t += 0.05) { const u = t * o.R * 1.05, v = off + bend * (1 - t * t); pts.push([Math.round((o.cx + Math.cos(a) * u - Math.sin(a) * v) * 10) / 10, Math.round((o.cz + Math.sin(a) * u + Math.cos(a) * v) * 10) / 10]); }
+    diag.push(pts); }
+  const onDiag = (x0, x1, z0, z1, pad) => { for (const pts of diag) for (let i = 0; i < pts.length - 1; i++) { const [ax, az] = pts[i], [bx, bz] = pts[i + 1], m = Math.ceil(Math.hypot(bx - ax, bz - az) / 10); for (let j = 0; j <= m; j++) { const x = ax + (bx - ax) * j / m, z = az + (bz - az) * j / m; if (x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad) return true; } } return false; };
   for (let gz = -n; gz < n; gz++) for (let gx = -n; gx < n; gx++) {
     let x0 = X(gx) + o.st / 2, x1 = X(gx + 1) - o.st / 2, z0 = Z(gz) + o.st / 2, z1 = Z(gz + 1) - o.st / 2; if (x1 - x0 < 24 || z1 - z0 < 24) continue;
-    const [wx, wz] = warp((x0 + x1) / 2, (z0 + z1) / 2), ox = wx - (x0 + x1) / 2, oz = wz - (z0 + z1) / 2; x0 += ox; x1 += ox; z0 += oz; z1 += oz;
+    if (org) { const a = warp(x0, z0), b = warp(x1, z0), c = warp(x0, z1), e = warp(x1, z1); x0 = Math.max(a[0], c[0]); x1 = Math.min(b[0], e[0]); z0 = Math.max(a[1], b[1]); z1 = Math.min(c[1], e[1]); if (x1 - x0 < 22 || z1 - z0 < 22) continue; if (onDiag(x0, x1, z0, z1, o.st * 0.5 + 7)) continue; }
+    else { const [wx, wz] = warp((x0 + x1) / 2, (z0 + z1) / 2), ox = wx - (x0 + x1) / 2, oz = wz - (z0 + z1) / 2; x0 += ox; x1 += ox; z0 += oz; z1 += oz; }
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, d = Math.hypot(cx - o.cx, cz - o.cz);
     if (d > o.R * (0.8 + 0.4 * fbm(cx / 900 + 5, cz / 900, 2))) continue;
     if (o.avoid && Math.hypot(cx - o.avoid[0], cz - o.avoid[1]) < o.avoid[2]) continue;
@@ -30,9 +41,12 @@ function layoutCity(o) {
     blocks.push({ gx, gz, x0, x1, z0, z1, cx, cz, t, d }); set.add(gx + ',' + gz);
   }
   const has = (a, b) => set.has(a + ',' + b);
-  const seg = (ax, az, bx, bz, main, line) => { const pts = []; for (let k = 0; k <= 4; k++) { const [x, z] = warp(ax + (bx - ax) * k / 4, az + (bz - az) * k / 4); pts.push([Math.round(x * 10) / 10, Math.round(z * 10) / 10]); } streets.push({ pts, w: o.st, main, line }); };
-  for (let gz = -n; gz <= n; gz++) for (let gx = -n; gx < n; gx++) if (has(gx, gz) || has(gx, gz - 1)) seg(X(gx), Z(gz), X(gx + 1), Z(gz), gz % o.ave === 0, 'z' + gz);
-  for (let gx = -n; gx <= n; gx++) for (let gz = -n; gz < n; gz++) if (has(gx, gz) || has(gx - 1, gz)) seg(X(gx), Z(gz), X(gx), Z(gz + 1), gx % o.ave === 0, 'x' + gx);
+  const NS = org ? 7 : 4, seg = (ax, az, bx, bz, main, line) => { const pts = []; for (let k = 0; k <= NS; k++) { const [x, z] = warp(ax + (bx - ax) * k / NS, az + (bz - az) * k / NS); pts.push([Math.round(x * 10) / 10, Math.round(z * 10) / 10]); } streets.push({ pts, w: o.st, main, line }); };
+  const gone = (gx, gz, k) => org && h2(gx * 3 + k, gz * 7 + 5) < 0.17; // qualche via secondaria non c'è
+  for (let gz = -n; gz <= n; gz++) for (let gx = -n; gx < n; gx++) if (has(gx, gz) || has(gx, gz - 1)) { const main = gz % o.ave === 0; if (!main && gone(gx, gz, 1)) continue; seg(X(gx), Z(gz), X(gx + 1), Z(gz), main, 'z' + gz); }
+  for (let gx = -n; gx <= n; gx++) for (let gz = -n; gz < n; gz++) if (has(gx, gz) || has(gx - 1, gz)) { const main = gx % o.ave === 0; if (!main && gone(gx, gz, 2)) continue; seg(X(gx), Z(gz), X(gx), Z(gz + 1), main, 'x' + gx); }
+  diag.forEach((pts, k) => { // il viale si ferma dove finisce la città
+    const inT = pts.filter(([x, z]) => Math.hypot(x - o.cx, z - o.cz) < o.R * 0.98); if (inT.length > 4) streets.push({ pts: inT, w: o.st + 5, main: true, line: null, diag: true }); });
   // winding country roads from the edge of town out to the villages
   const country = [], nodes = streets.flatMap((s) => [s.pts[0], s.pts[s.pts.length - 1]]);
   for (let k = 0; k < (o.roads ?? 6); k++) {
@@ -174,7 +188,7 @@ function steepAt(x, z, r) { return Math.max(Math.abs(H(x + r, z) - H(x - r, z)),
 function countryside(ctx, o) { // villages, farms and trees all the way to the horizon
   const { cam } = ctx, S = o.size / 2 - 200;
   for (let v = 0; v < (o.villages ?? 14); v++) {
-    let a = rr(0, 6.283), d = rr(o.R + 400, S), vx = o.cx + Math.cos(a) * d, vz = o.cz + Math.sin(a) * d; for (let t = 0; t < 12 && steepAt(vx, vz, 60) > 0.13; t++) { a = rr(0, 6.283); d = rr(o.R + 400, S); vx = o.cx + Math.cos(a) * d; vz = o.cz + Math.sin(a) * d; } /* villages stand where the ground is level enough to build */
+    const dmin = Math.min(S - 100, Math.max(o.R + 400, o.vmin || 0)); let a = rr(0, 6.283), d = rr(dmin, S), vx = o.cx + Math.cos(a) * d, vz = o.cz + Math.sin(a) * d; for (let t = 0; t < 12 && steepAt(vx, vz, 60) > 0.13; t++) { a = rr(0, 6.283); d = rr(dmin, S); vx = o.cx + Math.cos(a) * d; vz = o.cz + Math.sin(a) * d; } /* villages stand where the ground is level enough to build */
     if (steepAt(vx, vz, 60) > 0.2) continue; if (o.skip && o.skip(vx, vz)) continue; if (o.water && H(vx, vz) < 1) continue;
     for (let k = 0; k < ri(6, 22); k++) { const x = vx + rr(-90, 90), z = vz + rr(-90, 90); if (o.water && H(x, z) < 1) continue; if (steepAt(x, z, 9) > 0.22) continue; addBuilding(x, z, rr(7, 14), rr(7, 12), ri(1, 2) * 3.2, pick(o.mud ? PAL_MUD : ctx.pal), o.mud ? 'mud' : 'city', { style: ri(0, 3) }); }
     for (let k = 0; k < 8; k++) { const x = vx + rr(-140, 140), z = vz + rr(-140, 140); if (!(o.water && H(x, z) < 1)) addProp(o.mud ? 'palm' : o.fir ? 'fir' : 'tree', x, H(x, z), z, rr(0, 6), o.mud ? rr(1, 1.3) : rr(1.8, 3), o.mud ? { sy: rr(7, 12) } : { sy: rr(6, 11) }); }
@@ -183,6 +197,249 @@ function countryside(ctx, o) { // villages, farms and trees all the way to the h
   const nT = Math.round((o.trees ?? 1800) * Q.veg);
   for (let i = 0; i < nT; i++) { const x = o.cx + rr(-S, S), z = o.cz + rr(-S, S); if (Math.hypot(x - o.cx, z - o.cz) < o.R * 1.05) continue; if (o.skip && o.skip(x, z)) continue; if (o.water && H(x, z) < 1.5) continue; if (o.treeOk && !o.treeOk(x, z)) continue;
     if (o.fir) addProp('fir', x, H(x, z), z, rr(0, 6), rr(0.8, 1.5)); else if (o.mud) addProp('palm', x, H(x, z) - 0.2, z, rr(0, 6), rr(1, 1.4), { sy: rr(7, 13) }); else addProp('tree', x, H(x, z), z, rr(0, 6.28), rr(1.6, 3), { sy: rr(6, 11), tint: new THREE.Color(pick(['#55603a', '#4b5633', '#606a3e', '#46512f'])).getHex() }); }
+}
+// Il paesaggio abitato, come nei paesaggi veri. La pianta dei paesi si decide prima di dipingere il terreno, così vie e aie finiscono
+// sulla mappa e il bosco non ci cresce sopra. Tre forme di paese: il paese-strada (case sui due lati di una strada di campagna, la
+// chiesa a metà, una o due traverse), il paese raccolto attorno alla piazza con la chiesa e la fontana e le vie che ne escono a croce,
+// e le cascine sparse unite da carrarecce. I paesi fuori strada hanno la loro carrareccia fino alla strada più vicina.
+function planScenery(o, size, L) {
+  const cx = o.city.cx, cz = o.city.cz, R0 = o.city.R * 1.05 + 60, R1 = Math.min(size / 2 - 300, o.sceneR || 3700), hf = o.height, wet = !!o.water, C = o.country || {};
+  const st = (x, z, r) => Math.max(Math.abs(hf(x + r, z) - hf(x - r, z)), Math.abs(hf(x, z + r) - hf(x, z - r))) / (2 * r);
+  const ok = (x, z, sl = 0.2) => Math.hypot(x - cx, z - cz) < R1 && !(wet && hf(x, z) < 1.8) && st(x, z, 9) < sl && !(C.skip && C.skip(x, z));
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const lane = (c, a, len, bend) => { const P = [], dx = Math.cos(a), dz = Math.sin(a), ph = rr(0, 6); for (let t = 0; t <= len + 1; t += 22) { const b = bend * (Math.sin(t / len * 3.6 + ph) - Math.sin(ph)), x = c[0] + dx * t - dz * b, z = c[1] + dz * t + dx * b; if (!ok(x, z, 0.26)) break; P.push([r1(x), r1(z)]); } return P.length >= 4 ? P : null; };
+  const link = (a, b, bend) => { const Ln = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, n = Math.max(3, Math.ceil(Ln / 24)), dx = (b[0] - a[0]) / Ln, dz = (b[1] - a[1]) / Ln, P = []; for (let i = 0; i <= n; i++) { const t = i / n, s = bend * Math.sin(t * 3.1416), x = a[0] + (b[0] - a[0]) * t - dz * s, z = a[1] + (b[1] - a[1]) * t + dx * s; if (!ok(x, z, 0.3)) return null; P.push([r1(x), r1(z)]); } return P; };
+  const roads = (L.country || []).filter((c) => c.length > 20);
+  const nearRoad = (x, z) => { let best = null, bd = 1e9; for (const c of roads) for (let i = 0; i < c.length; i += 3) { const d = Math.hypot(c[i][0] - x, c[i][1] - z); if (d < bd) { bd = d; best = c[i]; } } return best ? [best, bd] : null; };
+  const V = [], nV = C.villages ?? 14, far = (x, z, d) => !V.some((q) => Math.hypot(q.x - x, q.z - z) < d), axis = () => ri(0, 3) * 1.5708 + rr(-0.32, 0.32);
+  const cross = (v, m, ax, az, s) => { for (const k of [s, -s]) if (rnd() < 0.7) { const P = lane([m[0] - az * 5 * k, m[1] + ax * 5 * k], Math.atan2(ax * k, -az * k), rr(100, 210), rr(6, 18)); if (P) v.lanes.push(P); } };
+  // i paesi-strada sulle strade di campagna che ci sono già
+  for (let t = 0; t < nV * 5 && V.length < Math.round(nV * 0.42) && roads.length; t++) {
+    const c = pick(roads), i0 = ri(8, c.length - 9), [x, z] = c[i0]; if (Math.hypot(x - cx, z - cz) < R0 + 170 || !ok(x, z, 0.14) || !far(x, z, 520)) continue;
+    const half = rr(130, 240); let a = i0, b = i0, la = 0, lb = 0; while (a > 1 && la < half) { la += Math.hypot(c[a][0] - c[a - 1][0], c[a][1] - c[a - 1][1]); a--; } while (b < c.length - 2 && lb < half) { lb += Math.hypot(c[b + 1][0] - c[b][0], c[b + 1][1] - c[b][1]); b++; }
+    const main = c.slice(a, b + 1).filter(([px, pz]) => ok(px, pz, 0.3)); if (main.length < 8) continue;
+    const mi = Math.floor(main.length / 2), m = main[mi], mp = main[mi - 1], ml = Math.hypot(m[0] - mp[0], m[1] - mp[1]) || 1, ax = (m[0] - mp[0]) / ml, az = (m[1] - mp[1]) / ml, s = rnd() < 0.5 ? 1 : -1;
+    const v = { x: m[0], z: m[1], kind: 'line', main, own: false, ax, az, s, lanes: [], tracks: [], farms: [], big: rnd() < 0.3 }; cross(v, m, ax, az, s); V.push(v);
+  }
+  // gli altri in mezzo alla campagna
+  for (let t = 0; t < nV * 16 && V.length < nV; t++) {
+    const a = rr(0, 6.283), d = R0 + 200 + Math.sqrt(rnd()) * (R1 - R0 - 420), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d; if (!ok(x, z, 0.13) || !far(x, z, 430)) continue;
+    const nr = nearRoad(x, z); if (nr && nr[1] < 70) continue;
+    const a0 = axis(), k = rnd(), v = { x, z, a0, lanes: [], tracks: [], farms: [], own: true, big: rnd() < 0.25 }; let from = [x, z];
+    if (k < 0.3) { v.kind = 'line'; const len = rr(240, 420), P = lane([x - Math.cos(a0) * len / 2, z - Math.sin(a0) * len / 2], a0, len, rr(10, 26)); if (!P || P.length < 8) continue; v.main = P;
+      const mi = Math.floor(P.length / 2), m = P[mi], mp = P[mi - 1], ml = Math.hypot(m[0] - mp[0], m[1] - mp[1]) || 1; v.ax = (m[0] - mp[0]) / ml; v.az = (m[1] - mp[1]) / ml; v.s = rnd() < 0.5 ? 1 : -1; v.x = m[0]; v.z = m[1]; cross(v, m, v.ax, v.az, v.s);
+      if (nr) from = Math.hypot(P[0][0] - nr[0][0], P[0][1] - nr[0][1]) < Math.hypot(P[P.length - 1][0] - nr[0][0], P[P.length - 1][1] - nr[0][1]) ? P[0] : P[P.length - 1]; }
+    else if (k < 0.74) { v.kind = 'square'; for (let i = 0; i < 4; i++) { if (rnd() < 0.2) continue; const q = a0 + i * 1.5708 + rr(-0.22, 0.22), P = lane([x + Math.cos(q) * 22, z + Math.sin(q) * 22], q, rr(110, 240), rr(8, 22)); if (P) v.lanes.push(P); } if (v.lanes.length < 2) continue; }
+    else { v.kind = 'farms'; const nf = ri(3, 5); for (let i = 0; i < nf; i++) { const q = a0 + i / nf * 6.283 + rr(-0.4, 0.4), r = rr(100, 220), fx = x + Math.cos(q) * r, fz = z + Math.sin(q) * r; if (!ok(fx, fz, 0.15)) continue; v.farms.push([r1(fx), r1(fz), q + 1.5708]); const P = link([x, z], [fx - Math.cos(q) * 24, fz - Math.sin(q) * 24], rr(-12, 12)); if (P) v.tracks.push(P); } if (v.farms.length < 2) continue; }
+    if (nr && nr[1] < 1400) { const P = link(from, nr[0], rr(-0.1, 0.1) * nr[1]); if (P) v.tracks.push(P); }
+    V.push(v);
+  }
+  // cascine in fondo ai paesi
+  for (const v of V) { if (v.kind === 'farms') continue; const ends = v.kind === 'line' ? [v.main[0], v.main[v.main.length - 1]] : v.lanes.map((P) => P[P.length - 1]); for (const e of ends) if (rnd() < 0.5) { const q = Math.atan2(e[1] - v.z, e[0] - v.x), fx = e[0] + Math.cos(q) * 46 + rr(-12, 12), fz = e[1] + Math.sin(q) * 46 + rr(-12, 12); if (ok(fx, fz, 0.15)) v.farms.push([r1(fx), r1(fz), q + 1.5708]); } }
+  return { V, R0, R1 };
+}
+function paintScenery(g, toPx, mpp, plan, o) {
+  const th = o.theme || 'arab', dry = th === 'arab' || th === 'africa', yard = o.city.yard || (dry ? '#c0a070' : '#8e9670'), edge = dry ? '#b09468' : '#8a8070', mid = dry ? '#a08860' : '#5a5750', dirt = dry ? '#b89a70' : '#93886c';
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+  g.globalAlpha = 0.34; for (const v of plan.V) { for (const P of [v.main, ...v.lanes]) if (P) strokePath(g, toPx, P, 62 / mpp, yard); if (v.kind !== 'line') { const [px, pz] = toPx(v.x, v.z); g.fillStyle = yard; g.beginPath(); g.arc(px, pz, (v.kind === 'square' ? 58 : 34) / mpp, 0, 6.283); g.fill(); } for (const f of v.farms) { const [px, pz] = toPx(f[0], f[1]); g.fillStyle = yard; g.beginPath(); g.arc(px, pz, 30 / mpp, 0, 6.283); g.fill(); } }
+  g.globalAlpha = 1;
+  for (const v of plan.V) { for (const P of v.tracks) { strokePath(g, toPx, P, 5.4 / mpp, dirt); } }
+  for (const v of plan.V) { for (const P of [v.own ? v.main : null, ...v.lanes]) if (P) { strokePath(g, toPx, P, 9 / mpp, edge); strokePath(g, toPx, P, 6 / mpp, mid); }
+    if (v.kind === 'square') { const [px, pz] = toPx(v.x, v.z); g.fillStyle = dry ? '#b8a27a' : '#8a8478'; g.beginPath(); g.arc(px, pz, 23 / mpp, 0, 6.283); g.fill(); } }
+  g.restore();
+}
+function scenery(ctx, o) {
+  const th = o.theme || 'arab', k = Q.veg, cx = o.cx, cz = o.cz, plan = o.plan, R1 = plan.R1, R0 = plan.R0, cam = o.cam, streets = o.roads;
+  const dry = th === 'arab' || th === 'africa', fir = th === 'siberia' || th === 'alpine', g = 4, n = Math.ceil(2 * R1 / g), x0 = cx - R1, z0 = cz - R1, occ = new Uint8Array(n * n);
+  const cell = (x, z) => { const i = ((x - x0) / g) | 0, j = ((z - z0) / g) | 0; return i < 0 || j < 0 || i >= n || j >= n ? 1 : occ[j * n + i]; };
+  const box = (xa, za, xb, zb) => { for (let j = Math.max(0, ((za - z0) / g) | 0); j <= Math.min(n - 1, ((zb - z0) / g) | 0); j++) for (let i = Math.max(0, ((xa - x0) / g) | 0); i <= Math.min(n - 1, ((xb - x0) / g) | 0); i++) occ[j * n + i] = 1; };
+  const fbox = (xa, za, xb, zb) => { const i0 = ((xa - x0) / g) | 0, i1 = ((xb - x0) / g) | 0, j0 = ((za - z0) / g) | 0, j1 = ((zb - z0) / g) | 0; if (i0 < 0 || j0 < 0 || i1 >= n || j1 >= n) return false; for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (occ[j * n + i]) return false; return true; };
+  const free = (x, z, r) => fbox(x - r, z - r, x + r, z + r);
+  const road = (P, w) => { const rad = w / 2 + 0.5; for (let i = 1; i < P.length; i++) { const [ax, az] = P[i - 1], [bx, bz] = P[i], m = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 3)); for (let t = 0; t <= m; t++) { const x = ax + (bx - ax) * t / m, z = az + (bz - az) * t / m; box(x - rad, z - rad, x + rad, z + rad); } } };
+  for (const b of WLIST().BLD) if (Math.abs(b.x - cx) < R1 + 60 && Math.abs(b.z - cz) < R1 + 60) box(b.x - b.w / 2 - 5, b.z - b.d / 2 - 5, b.x + b.w / 2 + 5, b.z + b.d / 2 + 5);
+  for (const r of streets) road(r.pts, r.w || 8);
+  const lanes = [];
+  for (const v of plan.V) { for (const P of [v.own ? v.main : null, ...v.lanes]) if (P) { streets.push({ pts: P, w: 6.5, main: false, walk: false, dirt: dry }); road(P, 6.5); lanes.push(P); } for (const P of v.tracks) { streets.push({ pts: P, w: 4.5, main: false, walk: false, dirt: true }); road(P, 4.5); } }
+  const ok = (x, z, sl = 0.2) => Math.hypot(x - cx, z - cz) < R1 && !(o.water && H(x, z) < 1.8) && steepAt(x, z, 9) < sl;
+  const tint = () => new THREE.Color(pick(fir ? ['#3f4f34', '#44563a', '#4b5a3c'] : dry ? ['#6a6a3c', '#5e6436', '#747040'] : ['#55603a', '#4b5633', '#606a3e', '#46512f', '#5d6b3c', '#68713f'])).getHex();
+  const tree = (x, z, h, sp) => { if (!ok(x, z, 0.34)) return; if (th === 'arab' && !sp) addProp('palm', x, H(x, z) - 0.2, z, rr(0, 6), rr(1, 1.3), { sy: h * 0.9 }); else if (fir && !sp && (th === 'alpine' || rnd() < 0.6)) addProp('fir', x, H(x, z), z, rr(0, 6.28), h / 8.5); else if (th === 'siberia' && !sp) addProp('birch', x, H(x, z), z, rr(0, 6.28), h / 9); else plantTree(x, z, h, sp || (th === 'africa' ? 'acacia' : pick(['broad', 'broad', 'poplar', 'olive'])), cam.x, cam.z, tint()); };
+  const bush = (x, z, s) => { if (ok(x, z, 0.34)) addProp('bush', x, H(x, z), z, rr(0, 6.28), s, { sy: s * rr(0.8, 1.35) }); };
+  const prop = (t, x, z, ry = 0, s = 1, oo) => { if (ok(x, z, 0.3)) return addProp(t, x, H(x, z), z, ry, s, oo); };
+  const pal = ctx.pal, mudK = o.mud ? 'mud' : 'city', wood = (x, z) => !!FOREST.at && FOREST.at(x, z) > 0.5;
+  // una casa di w × d, se il posto è libero
+  const house = (x, z, w, d, big, ry) => {
+    if (!ok(x, z, 0.22) || !fbox(x - w / 2 - 0.5, z - d / 2 - 0.5, x + w / 2 + 0.5, z + d / 2 + 0.5)) return false;
+    if (th === 'africa' && rnd() < 0.7) addProp(rnd() < 0.8 ? 'hut' : 'shack', x, H(x, z), z, rr(0, 6)); else if (th === 'siberia' && rnd() < 0.6) addProp('izba', x, H(x, z), z, ry, rr(0.9, 1.2));
+    else if (th === 'euro' || th === 'alpine' || th === 'siberia') gableHouse(x, z, w, d, big ? ri(2, 3) : ri(1, 2), pick(pal), th === 'siberia' ? 'euro' : th, false, cam);
+    else { const b = addBuilding(x, z, w, d, (big ? ri(2, 3) : ri(1, 2)) * 3.2, pick(o.mud ? PAL_MUD : pal), mudK, { style: ri(0, 3) }); if (th === 'arab' && rnd() < 0.12) addProp('dome', x, b.y + b.h, z, 0, Math.min(w, d) / 9); }
+    box(x - w / 2 - 1, z - d / 2 - 1, x + w / 2 + 1, z + d / 2 + 1); return true;
+  };
+  // l'orto dietro casa: (px, pz) = verso l'interno, lontano dalla via
+  const garden = (x, z, px, pz, ax, az) => {
+    const gx = x + px * rr(10, 15), gz = z + pz * rr(10, 15), ry = Math.atan2(ax, az);
+    if (rnd() < 0.75) tree(gx + rr(-4, 4), gz + rr(-4, 4), rr(5, 8), dry ? null : pick(['olive', 'broad', 'olive'])); if (rnd() < 0.5) tree(gx + px * 7 + rr(-5, 5), gz + pz * 7 + rr(-5, 5), rr(5, 9));
+    if (rnd() < 0.55) for (let i = 0; i < ri(3, 6); i++) bush(gx + ax * (i * 2.4 - 6) + px * 10, gz + az * (i * 2.4 - 6) + pz * 10, rr(1.1, 1.8));
+    if (rnd() < 0.3 && !dry) for (let i = -1; i <= 1; i++) prop('fence', gx + ax * i * 6 + px * 12, gz + az * i * 6 + pz * 12, ry + Math.PI / 2);
+    if (dry ? rnd() < 0.5 : rnd() < 0.12) for (let i = -1; i <= 0; i++) prop('wall', gx + ax * (i * 8 + 4) + px * 13, gz + az * (i * 8 + 4) + pz * 13, ry + Math.PI / 2, 1, { sy: rr(0.9, 1.3) });
+    const q = rnd(); if (q < 0.14) prop('shed', gx + ax * 5, gz + az * 5, ry, rr(0.5, 0.8)); else if (q < 0.22) prop('haystack', gx, gz, rr(0, 3), rr(0.7, 1)); else if (q < 0.27) prop('well', gx - ax * 4, gz - az * 4); else if (q < 0.33) prop('cart', gx, gz, rr(0, 6)); else if (q < 0.38 && !dry) prop('tractor', gx, gz, rr(0, 6)); else if (q < 0.44) prop('barrels', gx + ax * 3, gz + az * 3, rr(0, 6));
+  };
+  // la chiesa (o la moschea): l'edificio più alto del paese
+  const church = (x, z, ax, az) => {
+    if (!ok(x, z, 0.18)) return false; const lx = Math.abs(ax) > Math.abs(az);
+    if (th === 'arab') { if (!free(x, z, 13)) return false; const b = addBuilding(x, z, 15, 15, 7.5, pick(PAL_MUD), 'mud', { style: 2, parapet: true }); addProp('dome', x, b.y + b.h, z, 0, 1.25); addProp('minaret', x + 11, H(x + 11, z + 9), z + 9, 0, rr(0.85, 1.1)); box(x - 12, z - 12, x + 15, z + 13); return true; }
+    if (th === 'africa') { if (!free(x, z, 12)) return false; prop('well', x, z); for (let i = 0; i < 6; i++) prop('stall', x + (i % 3 - 1) * 7, z + (i < 3 ? -7 : 7), i < 3 ? 0 : Math.PI); box(x - 12, z - 11, x + 12, z + 11); return true; }
+    const w = lx ? 19 : 9.5, d = lx ? 9.5 : 19, tx = x + (lx ? -12.5 : 0), tz = z + (lx ? 0 : -12.5); if (!fbox(Math.min(x - w / 2, tx - 3) - 1, Math.min(z - d / 2, tz - 3) - 1, x + w / 2 + 1, z + d / 2 + 1)) return false;
+    const col = pick(['#d8d0be', '#cfc6b0', '#e0d8c8', '#c8b89a']), nave = addBuilding(x, z, w, d, 10.5, col, 'city', { style: 1, parapet: false });
+    addProp('roof_gable', x, nave.y + nave.h, z, lx ? Math.PI / 2 : 0, 1, { sx: 9.5 * 1.08, sy: 5, sz: 19 * 1.04, parent: nave, tint: pick(ROOF.euro) });
+    const tw = addBuilding(tx, tz, 5.5, 5.5, th === 'siberia' ? 16 : 21, col, 'city', { style: 1, parapet: false });
+    if (th === 'siberia') addProp('dome', tx, tw.y + tw.h, tz, 0, 0.62); else addProp('roof_gable', tx, tw.y + tw.h, tz, 0, 1, { sx: 6, sy: 6.5, sz: 6, parent: tw, tint: pick(ROOF.euro) });
+    for (const s of [-1, 1]) prop('cypress', x + (lx ? 5 * s : 8), z + (lx ? 8 : 5 * s), 0, rr(0.9, 1.2));
+    box(Math.min(x - w / 2, tx - 3) - 3, Math.min(z - d / 2, tz - 3) - 3, x + w / 2 + 3, z + d / 2 + 3); return true;
+  };
+  // case sui due lati di una via: la più vicina possibile alla via, col lato lungo parallelo
+  const line = (P, dens, big) => { let acc = rr(4, 12), side = 1, nH = 0;
+    for (let i = 1; i < P.length; i++) { const [ax0, az0] = P[i - 1], [bx, bz] = P[i], L = Math.hypot(bx - ax0, bz - az0) || 1, ax = (bx - ax0) / L, az = (bz - az0) / L, lx = Math.abs(ax) > Math.abs(az); let t = acc;
+      for (; t < L; t += rr(12, 19)) for (const s of [side, -side]) { if (rnd() > dens) continue; const along = rr(9, big ? 15 : 12.5), deep = rr(7, 9.5), w = lx ? along : deep, d = lx ? deep : along, bg = big && rnd() < 0.5;
+        for (const off of [9, 11, 13, 15.5, 18.5, 22]) { const x = ax0 + ax * t - az * off * s, z = az0 + az * t + ax * off * s; if (house(x, z, w, d, bg, Math.atan2(ax, az))) { nH++; garden(x, z, -az * s, ax * s, ax, az); break; } } }
+      acc = t - L; side = -side; }
+    return nH; };
+  const lights = (P) => { if (dry || th === 'siberia') return; for (let i = 1; i < P.length; i += 2) { const [x, z] = P[i], [px, pz] = P[i - 1], l = Math.hypot(x - px, z - pz) || 1, lx2 = x - (z - pz) / l * 5.2, lz2 = z + (x - px) / l * 5.2; if (!cell(lx2, lz2)) addProp('streetlight', lx2, H(lx2, lz2), lz2, Math.atan2(x - px, z - pz) + Math.PI / 2); } };
+  // la cascina: casa, fienile lungo, silo, tettoia, pagliai, trattore, steccato, alberi
+  const farm = (x, z, a) => {
+    if (!ok(x, z, 0.16) || !free(x, z, 24)) return false; const dx = Math.cos(a), dz = Math.sin(a), lx = Math.abs(dx) > Math.abs(dz);
+    if (dry) { for (let i = 0; i < ri(2, 4); i++) house(x + rr(-15, 15), z + rr(-15, 15), rr(7, 11), rr(6, 9), false, 0); for (let i = 0; i < 21; i++) { if (i === 0) continue; const q = i / 21 * 6.283; prop('wall', x + Math.cos(q) * 27, z + Math.sin(q) * 27, -q + Math.PI / 2, 1, { sx: (6.283 * 27 / 21) / 8 + 0.02, sy: rr(1.2, 1.6) }); } for (let i = 0; i < 4; i++) tree(x + rr(-23, 23), z + rr(-23, 23), rr(7, 11)); prop('well', x + 6, z + 5); for (let i = 0; i < ri(1, 3); i++) prop('haystack', x + rr(-18, 18), z + rr(-18, 18), rr(0, 3), rr(0.7, 1)); box(x - 28, z - 28, x + 28, z + 28); return true; }
+    house(x - dz * 10, z + dx * 10, lx ? rr(10, 14) : rr(7, 9), lx ? rr(7, 9) : rr(10, 14), true, a);
+    const bw = lx ? rr(20, 28) : 10.5, bd = lx ? 10.5 : rr(20, 28), bx = x + dz * 13, bz = z - dx * 13, barn = addBuilding(bx, bz, bw, bd, 6.5, pick(['#8a5a44', '#9a6a4a', '#b8a888', '#7a6a58']), 'city', { style: 0, parapet: false });
+    addProp('roof_gable', bx, barn.y + barn.h, bz, lx ? Math.PI / 2 : 0, 1, { sx: Math.min(bw, bd) * 1.1, sy: 4, sz: Math.max(bw, bd) * 1.04, parent: barn, tint: pick([0x6a4a3a, 0x7a5a48, 0x8a8680]) });
+    const e = Math.max(bw, bd) / 2; prop('silo', bx + (lx ? e + 5 : 0), bz + (lx ? 0 : e + 5), 0, rr(0.8, 1.1)); if (rnd() < 0.5) prop('silo', bx + (lx ? e + 11 : 0), bz + (lx ? 0 : e + 11), 0, rr(0.7, 1));
+    prop('shed', x - dx * 16, z - dz * 16, a, rr(0.7, 1)); prop('tractor', x + dx * 4, z + dz * 4, rr(0, 6)); if (rnd() < 0.5) prop('cart', x - dx * 7 + dz * 3, z - dz * 7 - dx * 3, rr(0, 6));
+    for (let i = 0; i < ri(3, 7); i++) prop('haystack', x + dx * rr(16, 24) + rr(-9, 9), z + dz * rr(16, 24) + rr(-9, 9), rr(0, 3), rr(0.8, 1.15));
+    for (let i = -3; i <= 3; i++) for (const s of [-1, 1]) { const fx = x + (lx ? i * 6 : 26 * s), fz = z + (lx ? 26 * s : i * 6); if (!cell(fx, fz)) prop('fence', fx, fz, lx ? 0 : Math.PI / 2); }
+    for (let i = 0; i < 6; i++) tree(x + rr(-26, 26), z + rr(-26, 26), rr(7, 13)); box(x - 27, z - 27, x + 27, z + 27); return true;
+  };
+  // ---------- i paesi ----------
+  for (const v of plan.V) {
+    if (v.kind === 'line') { const P = v.main, m = [v.x, v.z], ax = v.ax, az = v.az;
+      for (const off of [22, 26, 31]) { let done = false; for (const s of [v.s, -v.s]) if (church(m[0] - az * off * s, m[1] + ax * off * s, ax, az)) { if (!dry) { const fx = m[0] + az * 12 * s, fz = m[1] - ax * 12 * s; if (free(fx, fz, 4)) { prop('fountain', fx, fz); box(fx - 5, fz - 5, fx + 5, fz + 5); } } done = true; break; } if (done) break; }
+      line(P, 0.88, v.big); lights(P); for (const Q2 of v.lanes) line(Q2, 0.78, false);
+    } else if (v.kind === 'square') { const vx = v.x, vz = v.z, a0 = v.a0;
+      box(vx - 19, vz - 19, vx + 19, vz + 19); if (dry) prop('well', vx, vz); else prop('fountain', vx, vz); if (!dry) for (let i = 0; i < 6; i++) { const q = i / 6 * 6.283 + 0.5; addProp('streetlight', vx + Math.cos(q) * 17, H(vx, vz), vz + Math.sin(q) * 17, -q); }
+      for (const off of [36, 40, 46]) { let done = false; for (let i = 0; i < 4 && !done; i++) { const q = a0 + 0.785 + i * 1.5708; done = church(vx + Math.cos(q) * off, vz + Math.sin(q) * off, Math.cos(q + 1.5708), Math.sin(q + 1.5708)); } if (done) break; }
+      for (let i = 0; i < 12; i++) { const q = a0 + i / 12 * 6.283 + 0.26, lx = Math.abs(Math.sin(q)) > Math.abs(Math.cos(q)), along = rr(10, 14), deep = rr(7.5, 9.5); for (const r of [26, 29, 33]) if (house(vx + Math.cos(q) * r, vz + Math.sin(q) * r, lx ? along : deep, lx ? deep : along, true, -q)) break; } // i palazzetti attorno alla piazza
+      if (!dry && rnd() < 0.6) for (let i = 0; i < 5; i++) prop('stall', vx - 10 + i * 5, vz + 8, 0);
+      v.lanes.forEach((P, i) => { line(P, 0.84, v.big && i < 2); if (i < 2) lights(P); });
+    } else { for (let i = 0; i < 5; i++) house(v.x + rr(-34, 34), v.z + rr(-34, 34), rr(8, 12), rr(7, 10), false, 0); tree(v.x + 4, v.z + 4, rr(12, 16), dry ? null : 'broad'); prop(dry ? 'well' : 'cart', v.x - 5, v.z + 3, rr(0, 6)); }
+    for (const f of v.farms) farm(f[0], f[1], f[2]);
+  }
+  // ---------- costruzioni isolate: fienili, cappelle, torri dell'acqua, ruderi, officine, antenne sulle alture ----------
+  const VC = plan.V;
+  for (let c = 0, tries = 0, m = o.lone ?? 150; c < m && tries < m * 12; tries++) {
+    const a = rr(0, 6.283), d = R0 + 100 + Math.sqrt(rnd()) * (R1 - R0 - 200), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d; if (!ok(x, z, 0.15) || !free(x, z, 17) || wood(x, z) || VC.some((q) => Math.hypot(q.x - x, q.z - z) < 230)) continue; c++; const q = rnd();
+    if (q < 0.3) farm(x, z, ri(0, 3) * 1.5708 + rr(-0.2, 0.2));
+    else if (q < 0.41 && !dry) { const b = addBuilding(x, z, 6, 8, 4.5, '#d8d0be', 'city', { style: 1, parapet: false }); addProp('roof_gable', x, b.y + b.h, z, 0, 1, { sx: 6.4, sy: 3, sz: 8.3, parent: b, tint: pick(ROOF.euro) }); for (const s of [-1, 1]) prop('cypress', x + s * 6, z + 6, 0, rr(0.9, 1.3)); for (let i = 0; i < 10; i++) { const w = i / 10 * 6.283; prop('fence', x + Math.cos(w) * 14, z + Math.sin(w) * 14, -w + Math.PI / 2, 1, { sx: 1.45 }); } box(x - 16, z - 16, x + 16, z + 16); } // cappella col recinto
+    else if (q < 0.5) { prop('water_tower', x, z, 0, rr(0.9, 1.3)); prop('shed', x + 9, z + 4, rr(0, 6), 0.6); box(x - 10, z - 10, x + 14, z + 10); }
+    else if (q < 0.64) { for (let i = 0; i < ri(2, 4); i++) { const w = rr(5, 9), dd = rr(4, 8), hx = x + rr(-12, 12), hz = z + rr(-12, 12); if (fbox(hx - w / 2 - 1, hz - dd / 2 - 1, hx + w / 2 + 1, hz + dd / 2 + 1)) { addBuilding(hx, hz, w, dd, rr(1.6, 3.4), pick(o.mud ? PAL_MUD : ['#9a948a', '#8a8478', '#a8a092']), mudK, { style: 0, parapet: false }); box(hx - w / 2 - 2, hz - dd / 2 - 2, hx + w / 2 + 2, hz + dd / 2 + 2); } } for (let i = 0; i < 7; i++) bush(x + rr(-14, 14), z + rr(-14, 14), rr(1.2, 2)); tree(x + rr(-10, 10), z + rr(-10, 10), rr(6, 10)); } // ruderi senza tetto, invasi dai rovi
+    else if (q < 0.74) { prop('shed', x, z, rr(0, 6), rr(0.9, 1.3)); for (let i = 0; i < ri(2, 5); i++) prop('barrels', x + rr(-8, 8), z + rr(-8, 8), rr(0, 6)); if (rnd() < 0.5) prop('truck_civ', x + 9, z - 5, rr(0, 6)); box(x - 12, z - 12, x + 12, z + 12); }
+    else if (q < 0.84) { let best = [x, z], bh = H(x, z); for (let i = 0; i < 10; i++) { const tx = x + rr(-160, 160), tz = z + rr(-160, 160); if (H(tx, tz) > bh && ok(tx, tz, 0.3) && free(tx, tz, 8)) { bh = H(tx, tz); best = [tx, tz]; } } prop(rnd() < 0.5 ? 'radio_tower' : 'antenna', best[0], best[1], 0, rr(0.8, 1.1)); prop('shed', best[0] + 7, best[1] + 3, rr(0, 6), 0.5); box(best[0] - 8, best[1] - 8, best[0] + 12, best[1] + 8); }
+    else { for (let i = 0; i < ri(3, 6); i++) prop('haystack', x + rr(-12, 12), z + rr(-12, 12), rr(0, 3), rr(0.8, 1.2)); prop('cart', x + 8, z, rr(0, 6)); tree(x - 8, z + 6, rr(9, 14)); box(x - 14, z - 14, x + 14, z + 14); }
+  }
+  // distributori e officine lungo le strade
+  { let nG = 0; for (const r of streets) { if (r.main || nG >= 7 || r.pts.length < 12 || (r.w || 8) < 7) continue; const i = ri(4, r.pts.length - 4), [x, z] = r.pts[i], [px, pz] = r.pts[i - 1], l = Math.hypot(x - px, z - pz) || 1, nx = -(z - pz) / l, nz = (x - px) / l, gx = x + nx * 19, gz = z + nz * 19; if (Math.hypot(gx - cx, gz - cz) < R0 || !ok(gx, gz, 0.14) || !free(gx, gz, 12)) continue; nG++;
+      prop('shed', gx, gz, Math.atan2(x - px, z - pz), 1.1); prop('fuel_tank', gx + nx * 9, gz + nz * 9, 0, 0.45); prop('billboard', x + nx * 9 + (x - px) / l * 16, z + nz * 9 + (z - pz) / l * 16, Math.atan2(x - px, z - pz)); if (rnd() < 0.6) prop('truck_civ', gx - nx * 7 + (x - px) / l * 8, gz - nz * 7 + (z - pz) / l * 8, Math.atan2(x - px, z - pz)); box(gx - 14, gz - 14, gx + 14, gz + 14); } }
+  // ---------- la campagna (quantità secondo la qualità grafica) ----------
+  seed((o.seed0 | 0) + 29);
+  // viali alberati lungo le strade di campagna e le vie dei paesi: a tratti, sui due lati
+  let nA = 0; const maxA = Math.round(2600 * k);
+  for (const r of streets) { if (r.main || (r.w || 8) < 6 || nA > maxA) continue; const P = r.pts, sd0 = rr(0, 50); let run = 0;
+    for (let i = 1; i < P.length; i++) { const [ax0, az0] = P[i - 1], [bx, bz] = P[i], L = Math.hypot(bx - ax0, bz - az0) || 1, ax = (bx - ax0) / L, az = (bz - az0) / L;
+      for (let t = 0; t < L; t += 14) { run += 14; if (fbm(run / 380 + sd0, sd0, 2) < (dry ? 0.6 : 0.47)) continue; for (const s of [-1, 1]) { const off = (r.w || 8) / 2 + 4.5, x = ax0 + ax * t - az * off * s, z = az0 + az * t + ax * off * s; if (Math.hypot(x - cx, z - cz) < R0 - 30 || cell(x, z)) continue; tree(x, z, rr(10, 15), dry || fir ? null : 'poplar'); nA++; } } } }
+  // frutteti e oliveti a filari, vigneti
+  for (let c = 0, tries = 0, m = Math.round((dry ? 60 : 84) * k); c < m && tries < m * 10; tries++) {
+    const a = rr(0, 6.283), d = R0 + 80 + Math.sqrt(rnd()) * (R1 - R0 - 200), qx = cx + Math.cos(a) * d, qz = cz + Math.sin(a) * d, w = rr(60, 130), dd = rr(50, 100), q = rr(0, 3.14), cq = Math.cos(q), sq = Math.sin(q); if (!ok(qx, qz, 0.14) || wood(qx, qz) || !free(qx, qz, Math.max(w, dd) / 2)) continue; c++;
+    const vine = !dry && !fir && rnd() < 0.4, sx = vine ? 3.2 : 8, sz = vine ? 6.5 : 8;
+    for (let u = -w / 2; u <= w / 2; u += sx) for (let v = -dd / 2; v <= dd / 2; v += sz) { const x = qx + cq * u - sq * v + (vine ? 0 : rr(-0.8, 0.8)), z = qz + sq * u + cq * v + (vine ? 0 : rr(-0.8, 0.8)); if (cell(x, z)) continue; if (vine) bush(x, z, rr(0.8, 1.1)); else if (rnd() < 0.93) tree(x, z, rr(4.5, 6.5), th === 'arab' ? null : th === 'africa' ? 'acacia' : fir ? 'broad' : 'olive'); }
+    box(qx - Math.max(w, dd) / 2, qz - Math.max(w, dd) / 2, qx + Math.max(w, dd) / 2, qz + Math.max(w, dd) / 2);
+  }
+  // macchie di cespugli e alberelli, massi affioranti
+  for (let c = 0, m = Math.round((dry ? 1100 : 900) * k); c < m; c++) { const a = rr(0, 6.283), d = R0 + Math.sqrt(rnd()) * (R1 - R0), qx = cx + Math.cos(a) * d, qz = cz + Math.sin(a) * d; if (cell(qx, qz) || wood(qx, qz)) continue; if (!dry && fieldAt(qx, qz).td > 14 && rnd() < 0.75) continue; // nei campi coltivati i cespugli stanno sui margini
+    for (let i = 0, nb = ri(2, 6); i < nb; i++) bush(qx + rr(-7, 7), qz + rr(-7, 7), rr(1, 2.2)); if (rnd() < 0.3) tree(qx, qz, rr(5, 9), dry && th !== 'arab' ? 'acacia' : th === 'arab' ? 'dead' : null); }
+  for (let c = 0, m = Math.round((dry ? 260 : 90) * k); c < m; c++) { const a = rr(0, 6.283), d = R0 + Math.sqrt(rnd()) * (R1 - R0), qx = cx + Math.cos(a) * d, qz = cz + Math.sin(a) * d; if (cell(qx, qz) || !ok(qx, qz, 0.5)) continue; const col = th === 'arab' ? 0xb07a58 : th === 'africa' ? 0x9a7a5a : 0x8e8a84;
+    for (let i = 0, nb = ri(2, 7); i < nb; i++) { const s = Math.pow(rnd(), 2) * 2.2 + 0.4, x = qx + rr(-9, 9), z = qz + rr(-9, 9); addProp('boulder', x, H(x, z) - 0.4 * s, z, rr(0, 6.283), s, { sx: s * rr(0.7, 1.3), sy: s * rr(0.6, 1.1), sz: s * rr(0.7, 1.3), tint: col }); } }
+  if (dry) { // savana: acacie sparse a chiazze; deserto: palmeti dove c'è acqua, alberi secchi altrove; muretti a secco lungo le vie dei paesi
+    for (let c = 0, m = Math.round((th === 'africa' ? 5200 : 1500) * k), sx = rr(0, 900), sz = rr(0, 900); c < m; c++) { const a = rr(0, 6.283), d = R0 + Math.sqrt(rnd()) * (R1 - R0), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d; if (cell(x, z)) continue; const f = fbm(x / 420 + sx, z / 420 + sz, 3);
+      if (th === 'africa') { if (rnd() > f * 1.5) continue; if (rnd() < 0.8) tree(x, z, rr(5, 11), 'acacia'); else bush(x, z, rr(1.2, 2.4)); }
+      else { const y = H(x, z); if (o.water && y < 7) { tree(x, z, rr(7, 13)); if (rnd() < 0.5) bush(x + rr(-4, 4), z + rr(-4, 4), rr(1, 1.8)); } else if (rnd() < f * 0.7) tree(x, z, rr(4, 7), rnd() < 0.5 ? 'dead' : 'olive'); } }
+    // boschetti d'acacie e macchie di rovi nella savana, palmeti e tamerici nel deserto: l'unico riparo in mezzo al campo aperto
+    for (let c = 0, m = Math.round((th === 'africa' ? 460 : 340) * k), tries = 0; c < m && tries < m * 6; tries++) { const a = rr(0, 6.283), d = R0 + Math.sqrt(rnd()) * (R1 - R0), qx = cx + Math.cos(a) * d, qz = cz + Math.sin(a) * d, rc = rr(20, 70); if (cell(qx, qz) || !ok(qx, qz, 0.3)) continue; c++;
+      const n = Math.round(rc * rc / 60), thick = rnd() < 0.35; for (let t = 0; t < n; t++) { const r2 = rc * Math.sqrt(rnd()), aa = rr(0, 6.283), x = qx + Math.cos(aa) * r2, z = qz + Math.sin(aa) * r2; if (cell(x, z)) continue;
+        if (thick || rnd() < 0.3) bush(x, z, rr(1.4, 2.8)); else tree(x, z, th === 'africa' ? rr(6, 11) : rr(7, 12), th === 'africa' ? 'acacia' : rnd() < 0.7 ? null : 'olive'); } }
+    for (const P of lanes) for (let i = 1; i < P.length; i++) { if (rnd() < 0.55) continue; const [ax0, az0] = P[i - 1], [bx, bz] = P[i], L = Math.hypot(bx - ax0, bz - az0) || 1, ax = (bx - ax0) / L, az = (bz - az0) / L, s = rnd() < 0.5 ? 1 : -1; for (let t = 4; t < L - 3; t += 8) { const x = ax0 + ax * t - az * 5.2 * s, z = az0 + az * t + ax * 5.2 * s; if (!cell(x, z)) prop('wall', x, z, -Math.atan2(az, ax), 1, { sy: rr(0.9, 1.4) }); } }
+  }
+  // altre linee elettriche
+  for (let Ln = 0; Ln < 3; Ln++) { let a = rr(0, 6.283), x = cx + Math.cos(a) * (R0 + 60), z = cz + Math.sin(a) * (R0 + 60); for (let p = 0; p < 70; p++) { a += rr(-0.05, 0.05); x += Math.cos(a) * 55; z += Math.sin(a) * 55; if (Math.hypot(x - cx, z - cz) > R1) break; if (!ok(x, z, 0.4) || cell(x, z)) continue; addProp('power_pole', x, H(x, z), z, a + Math.PI / 2, 1); } }
+  // canneti e salici lungo l'acqua
+  if (o.water) for (let c = 0, m = Math.round(1400 * k), got = 0; c < m * 8 && got < m; c++) { const a = rr(0, 6.283), d = Math.sqrt(rnd()) * R1, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, y = H(x, z); if (y < 1.2 || y > 3.2 || cell(x, z)) continue; got++; if (rnd() < 0.82) addProp('bush', x, y, z, rr(0, 6.28), rr(0.9, 1.7), { sy: rr(1.6, 2.6) }); else tree(x, z, rr(7, 11), dry ? null : 'broad'); }
+}
+// La campagna lavorata: siepi e filari proprio sui confini dei campi che lo shader dipinge (fieldAt è lo stesso nei due posti),
+// boschetti dalle forme irregolari, alberi isolati, pagliai nei campi e una linea elettrica che va dal paese verso la campagna.
+// Fanno paesaggio e, nella battaglia campale, nascondono: una siepe copre un po', tre siepi o un boschetto coprono del tutto.
+function hedgerows(ctx, o) {
+  const th = o.theme || 'arab'; if (th === 'arab' || th === 'africa' || o.mud || o.hedges === false) return;
+  const k = Q.veg, cx = o.cx, cz = o.cz, R1 = Math.min(o.size / 2 - 300, o.hedgeR || 3600), R0 = o.R * 1.05 + 40, g = 8, n = Math.ceil(2 * R1 / g), x0 = cx - R1, z0 = cz - R1, occ = new Uint8Array(n * n);
+  const cell = (x, z) => { const i = ((x - x0) / g) | 0, j = ((z - z0) / g) | 0; return i < 0 || j < 0 || i >= n || j >= n ? 1 : occ[j * n + i]; };
+  const box = (xa, za, xb, zb) => { for (let j = Math.max(0, ((za - z0) / g) | 0); j <= Math.min(n - 1, ((zb - z0) / g) | 0); j++) for (let i = Math.max(0, ((xa - x0) / g) | 0); i <= Math.min(n - 1, ((xb - x0) / g) | 0); i++) occ[j * n + i] = 1; };
+  for (const b of WLIST().BLD) if (Math.abs(b.x - cx) < R1 + 60 && Math.abs(b.z - cz) < R1 + 60) box(b.x - b.w / 2 - 18, b.z - b.d / 2 - 18, b.x + b.w / 2 + 18, b.z + b.d / 2 + 18);
+  for (const r of o.roads || []) { const P = r.pts, rad = (r.w || 8) / 2 + 6; for (let i = 1; i < P.length; i++) { const [ax, az] = P[i - 1], [bx, bz] = P[i], L = Math.hypot(bx - ax, bz - az), m = Math.max(1, Math.ceil(L / 6));
+    for (let t = 0; t <= m; t++) { const x = ax + (bx - ax) * t / m, z = az + (bz - az) * t / m; box(x - rad, z - rad, x + rad, z + rad); } } }
+  const fir = th === 'siberia' || th === 'alpine', tint = () => new THREE.Color(pick(fir ? ['#3f4f34', '#44563a', '#4b5a3c'] : ['#55603a', '#4b5633', '#606a3e', '#46512f', '#5d6b3c', '#68713f'])).getHex();
+  const tree = (x, z, h, line) => { const y = H(x, z); if (o.water && y < 1.5) return false; if (steepAt(x, z, 8) > 0.32) return false;
+    if (fir && (th === 'alpine' || rnd() < 0.5)) addProp('fir', x, y, z, rr(0, 6.28), h / 8.5); else plantTree(x, z, h, line && th !== 'siberia' ? 'poplar' : 'broad', o.cam.x, o.cam.z, tint()); return true; };
+  const bush = (x, z, hedge) => { const y = H(x, z); if (o.water && y < 1.5) return false; if (steepAt(x, z, 8) > 0.32) return false; const s = hedge ? rr(1.6, 2.7) : rr(1.1, 2.3); addProp('bush', x, y, z, rr(0, 6.28), s, { sy: s * rr(0.85, 1.4) }); return true; };
+  // siepi e filari: si scorre la campagna a passo fitto solo vicino ai confini dei campi
+  let nH = 0; const maxH = Math.round((o.rich ? 34000 : 9000) * k), B = 26, st = 4.5;
+  if (o.rich) { // prima si contano tutti i confini adatti, poi si tiene la stessa quota di siepi dappertutto: non solo a nord, dove la passata comincia
+    const cand = [], hk = o.hedgeK ?? 1, wood = (x, z) => FOREST.at && FOREST.at(x, z) > 0.5;
+    for (let bz = z0; bz < z0 + 2 * R1; bz += B) for (let bx = x0; bx < x0 + 2 * R1; bx += B) {
+      const mx = bx + B / 2, mz = bz + B / 2, dc = Math.hypot(mx - cx, mz - cz); if (dc < R0 - 20 || dc > R1 + 20) continue; if (fieldAt(mx, mz).td > 24 || wood(mx, mz)) continue;
+      for (let z = bz + st / 2; z < bz + B; z += st) for (let x = bx + st / 2; x < bx + B; x += st) { const d = Math.hypot(x - cx, z - cz); if (d < R0 || d > R1 || cell(x, z)) continue; const F = fieldAt(x, z); if (F.td > 2.2) continue;
+        if (!(F.bk === 0 ? F.hr < 0.9 : F.hr < (F.bk === 1 ? 0.3 : 0.2) * hk)) continue; // quasi tutti i confini di appezzamento, una striscia su tre, un taglio su cinque
+        const hh = h2(Math.round(x * 1.7), Math.round(z * 1.3)), ln = F.bk === 0 ? (F.est * 7.3) % 1 < 0.4 : (F.hr * 977.3) % 1 < 0.16; if (hh < (F.bk ? (ln ? 0.5 : 0.36) : ln ? 0.4 : 0.2)) continue; cand.push(x, z, ln ? 1 : 0, hh, F.bk ? (F.hr * 613.7) % 1 : (F.est * 31.7) % 1, F.bk, F.ang); } }
+    const keep = Math.min(1, maxH / Math.max(1, cand.length / 7));
+    for (let i = 0; i < cand.length; i += 7) { if (cand[i + 4] > keep) continue; const x = cand[i], z = cand[i + 1], bk = cand[i + 5];
+      if (cand[i + 2]) tree(x + rr(-1, 1), z + rr(-1, 1), rr(9, 15), true);
+      else if (bk === 0) { bush(x + rr(-1.2, 1.2), z + rr(-1.2, 1.2), true); if (cand[i + 3] > 0.93) tree(x, z, rr(7, 12), false); }
+      else { const y = H(x, z); if ((o.water && y < 1.5) || steepAt(x, z, 8) > 0.32) continue; // un tratto di siepe lungo il confine: fra tre direzioni vicine si prende quella che resta sul confine
+        const a0 = cand[i + 6] + (bk === 2 ? 1.5708 : 0); let ba = a0, bt = 1e9; for (const da of [0, -0.22, 0.22]) { const a = a0 + da, t = fieldAt(x + Math.cos(a) * 4.5, z + Math.sin(a) * 4.5).td + fieldAt(x - Math.cos(a) * 4.5, z - Math.sin(a) * 4.5).td; if (t < bt) { bt = t; ba = a; } }
+        const sc = rr(0.85, 1.25); addProp('hedge', x, y - 0.1, z, -ba, 1, { sx: rr(0.95, 1.15), sy: sc, sz: sc }); if (cand[i + 3] > 0.955) tree(x, z, rr(7, 12), false); }
+      nH++; }
+  }
+  else for (let bz = z0; bz < z0 + 2 * R1 && nH < maxH; bz += B) for (let bx = x0; bx < x0 + 2 * R1 && nH < maxH; bx += B) {
+    const mx = bx + B / 2, mz = bz + B / 2, dc = Math.hypot(mx - cx, mz - cz); if (dc < R0 - 20 || dc > R1 + 20) continue;
+    const F0 = fieldAt(mx, mz); if (F0.td > 24) continue;
+    for (let z = bz + st / 2; z < bz + B; z += st) for (let x = bx + st / 2; x < bx + B; x += st) {
+      const d = Math.hypot(x - cx, z - cz); if (d < R0 || d > R1 || cell(x, z)) continue;
+      const F = fieldAt(x, z); if (!F.hg || F.td > 2.2) continue;
+      const hh = h2(Math.round(x * 1.7), Math.round(z * 1.3)), line = (F.est * 7.3) % 1 < 0.33; // un confine su tre è un filare d'alberi, gli altri siepi
+      if (line) { if (hh < 0.55 || !tree(x + rr(-1, 1), z + rr(-1, 1), rr(9, 15), true)) continue; }
+      else { if (hh < 0.28 || !bush(x + rr(-1.2, 1.2), z + rr(-1.2, 1.2), true)) continue; if (hh > 0.96) tree(x, z, rr(7, 12), false); }
+      nH++;
+    }
+  }
+  // boschetti: macchie dai bordi frastagliati in mezzo ai campi
+  const nC = Math.round(46 * k * (o.rich ? 4.5 : 1));
+  for (let c = 0, tries = 0; c < nC && tries < nC * 8; tries++) {
+    const a = rr(0, 6.283), d = rr(R0 + 60, R1 - 60), qx = cx + Math.cos(a) * d, qz = cz + Math.sin(a) * d, rc = rr(25, 85); if (cell(qx, qz) || (o.water && H(qx, qz) < 2)) continue; if (o.rich && FOREST.at && FOREST.at(qx, qz) > 0.5) continue; c++;
+    const m = Math.round(rc * rc / 85), sx = rr(0, 500), sz = rr(0, 500);
+    for (let t = 0; t < m; t++) { const rr2 = rc * Math.sqrt(rnd()), aa = rr(0, 6.283), x = qx + Math.cos(aa) * rr2, z = qz + Math.sin(aa) * rr2; if (cell(x, z)) continue;
+      if (fbm(x / 38 + sx, z / 38 + sz, 2) < 0.38 + 0.35 * rr2 / rc) continue; if (rnd() < 0.2) bush(x, z); else tree(x, z, rr(8, 16), false); }
+  }
+  // alberi isolati nei campi e pagliai
+  for (let t = 0, m = Math.round(260 * k * (o.rich ? 3.5 : 1)); t < m * 3 && m > 0; t++) { const a = rr(0, 6.283), d = rr(R0, R1), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d; if (cell(x, z)) continue; if (fieldAt(x, z).td > 9) continue; tree(x, z, rr(8, 14), false); m--; }
+  for (let t = 0, m = Math.round(70 * k); t < m * 4 && m > 0; t++) { const a = rr(0, 6.283), d = rr(R0, R1 * 0.8), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d; if (cell(x, z)) continue; const F = fieldAt(x, z); if (F.td < 18 || F.ph < 0.34 || F.ph > 0.52) continue;
+    for (let q = 0, nq = ri(1, 4); q < nq; q++) { const qx = x + rr(-14, 14), qz = z + rr(-14, 14); addProp('haystack', qx, H(qx, qz), qz, rr(0, 3), rr(0.8, 1.15)); } m--; }
+  // una linea elettrica che esce dal paese e attraversa la campagna
+  for (let L = 0; L < 2; L++) { let a = rr(0, 6.283), x = cx + Math.cos(a) * (R0 + 30), z = cz + Math.sin(a) * (R0 + 30);
+    for (let p = 0; p < 70; p++) { a += rr(-0.06, 0.06); x += Math.cos(a) * 55; z += Math.sin(a) * 55; if (Math.hypot(x - cx, z - cz) > R1) break; if (o.water && H(x, z) < 1.5) continue; if (!cell(x, z)) addProp('power_pole', x, H(x, z), z, a + Math.PI / 2, 1); } }
 }
 function layoutFarms(o, size) {
   const farms = [], S = size / 2 - 300, n = o.farms ?? 10;
@@ -241,6 +498,7 @@ function makeMap(o) {
       paintCity(g, toPx, mpp, this._L, o.city);
       if (o.postPaint) o.postPaint(g, toPx, mpp, this._L);
       seed(o.seed + 7); this._F = layoutFarms(o, this.size); paintFarms(g, toPx, mpp, this._F);
+      if (o.rich) { seed(o.seed + 13); this._P = planScenery(o, this.size, this._L); paintScenery(g, toPx, mpp, this._P, o); }
       { const now = snap(), fx = this._fx = new Uint8Array(256 * 256); for (let i = 0; i < fx.length; i++) fx[i] = Math.abs(now[i * 4] - bare[i * 4]) + Math.abs(now[i * 4 + 1] - bare[i * 4 + 1]) + Math.abs(now[i * 4 + 2] - bare[i * 4 + 2]) > 14 ? 1 : 0; } /* wherever the map painted a road, a town or a field, no wood grows */
     },
     build(G) {
@@ -253,7 +511,7 @@ function makeMap(o) {
       const extra = o.extra ? o.extra(G, { L, plazas, depots, streets, cam, ctx }) || {} : {};
       for (const c of L.country || []) { let run = []; const push = () => { if (run.length > 3) streets.push({ pts: run, w: 8, main: false, walk: false, dirt: o.theme === 'africa' || !!(o.country && o.country.mud) }); run = []; };
         for (const [x, z] of c) { if (Math.abs(x) < this.size / 2 - 50 && Math.abs(z) < this.size / 2 - 50 && !(o.water && o.height(x, z) < 1)) run.push([x, z]); else push(); } push(); }
-      for (const c of L.country || []) { // villages strung along the country roads, houses facing the road on both sides
+      if (!o.rich) for (const c of L.country || []) { // villages strung along the country roads, houses facing the road on both sides
         for (let k = 0; k < 2; k++) { const i0 = Math.floor(c.length * (0.45 + k * 0.35)); for (let j = -9; j <= 9; j++) { const i = clamp(i0 + j, 1, c.length - 2), [x, z] = c[i], [px, pz] = c[i - 1], [nx, nz] = c[i + 1], dx = nx - px, dz = nz - pz, dl = Math.hypot(dx, dz) || 1, s = j % 2 ? 1 : -1, off = rr(12, 26);
           const hx = x - dz / dl * off * s, hz = z + dx / dl * off * s; if (o.water && o.height(hx, hz) < 1.5) continue; if (steepAt(hx, hz, 10) > 0.22) continue; if (Math.abs(hx) > this.size / 2 - 60 || Math.abs(hz) > this.size / 2 - 60) continue; if (rnd() < 0.25) continue;
           if (o.theme === 'africa') addProp(rnd() < 0.8 ? 'hut' : 'shack', hx, H(hx, hz), hz, rr(0, 6)); else if (o.theme === 'siberia') addProp('izba', hx, H(hx, hz), hz, Math.atan2(dx, dz), rr(0.9, 1.2)); else if (o.theme === 'euro' || o.theme === 'alpine') gableHouse(hx, hz, rr(8, 12), rr(7, 10), ri(1, 2), pick(ctx.pal), o.theme, false, cam); else addBuilding(hx, hz, rr(7, 13), rr(7, 11), ri(1, 2) * 3.2, pick(o.mud ? PAL_MUD : ctx.pal), o.country && o.country.mud ? 'mud' : 'city', { style: ri(0, 3) });
@@ -264,7 +522,9 @@ function makeMap(o) {
           const sl = steepAt(x, z, 14), up = Math.max(H(x + 45, z), H(x - 45, z), H(x, z + 45), H(x, z - 45)) - y; if (!(sl > 0.3 || (up > 16 && sl > 0.05))) continue; if (bareNear && bareNear(x, z)) continue;
           const s = Math.pow(rnd(), 2.2) * 2.6 + 0.35; addProp('boulder', x, y - 0.5 * s, z, rr(0, 6.283), s, { sx: s * rr(0.7, 1.3), sy: s * rr(0.6, 1.2), sz: s * rr(0.7, 1.3), tint: col }); n++; } }
       for (let i = 0; i < (o.depots || []).length; i++) { const [x, z, r] = o.depots[i]; buildDepot(x, z, i, depots, r); }
-      countryside(ctx, Object.assign({ size: this.size, cx: o.city.cx, cz: o.city.cz, R: o.city.R }, o.country || {}));
+      countryside(ctx, Object.assign({ size: this.size, cx: o.city.cx, cz: o.city.cz, R: o.city.R }, o.country || {}, o.rich ? { villages: 6, vmin: this._P.R1 + 150 } : {}));
+      if (o.rich) { seed(o.seed + 17); scenery(ctx, Object.assign({ size: this.size, cx: o.city.cx, cz: o.city.cz, R: o.city.R, theme: o.theme, water: o.water, roads: streets, cam, plan: this._P, seed0: o.seed, lone: o.lone }, o.country || {}, o.hedge || {})); }
+      hedgerows(ctx, Object.assign({ size: this.size, cx: o.city.cx, cz: o.city.cz, R: o.city.R, theme: o.theme, water: o.water, roads: streets, cam }, o.country || {}, o.hedge || {}, W.organic ? { rich: true } : {})); // in battaglia anche le mappe fisse hanno la rete fitta di siepi, filari e boschetti
       const camY = o.camY !== undefined ? o.camY : o.camOnGround ? H(cam.x, cam.z) + cam.h : towerAt(G.group, cam.x, cam.z, cam.h);
       G.depots = depots;
       const paths = extra.paths || avenuePaths(L, cam);
@@ -901,7 +1161,9 @@ export function customMap(P) {
     if (relief >= 1) h += (70 * N(x, z, 1600, 4) + 18 * N(x, z, 450, 3)) * flat;
     if (relief >= 2) { const r = 1 - Math.abs(2 * N(x * 0.6, z * 0.6, 3400, 3) - 1); h += (200 + 560 * N(x + 5000, z + 2000, 1400, 4) + 110 * r * r) * sstep(R + 600, R + 3000, d); } /* broad massifs that rise gently over a couple of kilometres, not walls */
     const [u, v] = UV(x, z);
-    if (water === 'fiume') { const b = Math.abs(u - riverU(v)) - 58; if (b < -16) return -6; if (b < 0) return lerp(-6, 1, (b + 16) / 16); h = 1 + (h - 1) * sstep(0, 240 + Math.max(0, h) * 2.5, b); }
+    if (water === 'fiume') { const b = Math.abs(u - riverU(v)) - 58;
+      if (b < 0) { const fd = Math.abs((((v + sd * 37) % 1300) + 1300) % 1300 - 650), bed = b < -16 ? -6 : lerp(-6, 1, (b + 16) / 16); return fd < 40 ? lerp(0.62 + 0.1 * N(x * 9, z * 9, 60, 2), bed, sstep(20, 40, fd)) : bed; } /* ogni chilometro e poco più un guado: una barra di ghiaia a pelo d'acqua da una riva all'altra */
+      h = 1 + (h - 1) * sstep(0, 240 + Math.max(0, h) * 2.5, b); }
     else if (water === 'lago') { const dl = Math.hypot(u - lakeC[0], v - lakeC[1]) - lakeR * (0.85 + 0.3 * N(u, v, 260, 2)); if (dl < -30) return Math.max(-14, -4 + dl * 0.04); if (dl < 0) return lerp(-4, 1.2, (dl + 30) / 30); h = 1.2 + (h - 1.2) * sstep(0, 200 + Math.max(0, h) * 2.5, dl); } /* the higher the ground, the longer the slope down to the shore: no cliffs round the water */
     else if (water === 'costa') { const c = u - coastU(v); if (c > 0) return Math.max(-60, 1 - c * 0.05); h = lerp(1.2, h, sstep(0, 260 + Math.max(0, h) * 2.5, -c)); }
     return h;
@@ -937,9 +1199,10 @@ export function customMap(P) {
     mission: { total: vehN, need: Math.ceil(vehN * 0.6), ammo: 14, maxActive: vehN > 12 ? 4 : 3, maxEsc: Math.max(3, Math.round(vehN * 0.4)), interval: [9, 16], types: RG.types, objs },
     arsenal: { tow: 20, javelin: 8, mg: 600, sniper: 40, agl: 120, rpg: 10, mortar: 20, howitzer: 10, cruise: 3, lgb: 2, cluster: 2 },
     life: { people: Math.round(civN), cars: Math.round(civN * 0.4), enemies: enemiesN, enemyNear: 250, enemyFar: R + 1800, pop: P.civ ? [150, 1400, 24000, 210000, 950000][B] * [0, 0.3, 1, 1.4][P.civ] : 1, groups: [0, 3, 7, 12][P.enemies ?? 1], groupFar: R + 2600 },
-    city: { cx: 0, cz: 0, R, blk: RG.blk, st: RG.st, ave: RG.ave, yard: RG.yard, sidewalk: RG.side, district },
+    city: { cx: 0, cz: 0, R, blk: RG.blk, st: RG.st, ave: RG.ave, yard: RG.yard, sidewalk: RG.side, district, organic: true },
     height, ground, cam, depots: P.depot ? [[dep[0], dep[1], 50]] : [],
-    country: { villages: [0, 9, 10, 14, 18][B], trees: [0, 500, 1800, 3800, 7000][V], water: water !== 'none', fir: RG.fir && V >= 2, mud: RG.mud },
+    hedge: { hedgeR: P.hedgeR || 3600, rich: true, hedgeK: P.hedge ?? 1 }, rich: true, lone: P.lone,
+    country: { villages: P.vil ?? [0, 9, 10, 14, 18][B], trees: [0, 500, 1800, 3800, 7000][V], water: water !== 'none', fir: RG.fir && V >= 2, mud: RG.mud },
 
     extra(G, X) { // the roads the enemy columns drive along: the town's avenues and the country roads, kept out of the water; a road of its own if there is none
       const lim = 6000 - 80, run = (c) => { let best = [], cur = []; for (const q of c) { if (Math.abs(q[0]) < lim && Math.abs(q[1]) < lim && height(q[0], q[1]) > 1.2) cur.push(q); else { if (cur.length > best.length) best = cur; cur = []; } } return cur.length > best.length ? cur : best; };

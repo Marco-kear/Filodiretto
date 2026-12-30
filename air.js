@@ -45,7 +45,7 @@ function recipe(theme, weather, night) {
 export function initAir(group, theme, weather, night) {
   if (pts) { pts.parent && pts.parent.remove(pts); pts.geometry.dispose(); pts = null; }
   const rc = recipe(theme, weather, night); if (!rc) return;
-  N = Math.round((Q.level === 'alta' ? 1400 : Q.level === 'media' ? 800 : 300) * rc.dens);
+  N = Math.round((Q.hi ? 1400 : Q.level === 'media' ? 800 : 300) * rc.dens);
   const g = new THREE.BufferGeometry(); P = new Float32Array(N * 3); V = new Float32Array(N * 3); T = new Float32Array(N); const S = new Float32Array(N);
   const cum = []; let s = 0; for (const x of rc.r) cum.push((s += x));
   for (let i = 0; i < N; i++) { const u = rnd(); let k = 0; while (k < 4 && u > cum[k]) k++; T[i] = k; S[i] = rnd(); }

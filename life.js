@@ -265,7 +265,7 @@ class HumanPool {
     this.hi = mk(humanGeo(female, 0), 'hi'); this.lo = mk(humanGeo(female, 1), 'lo'); this.lo2 = mk(humanGeo(female, 2), 'lo'); this.sh = mk(humanGeo(female, 2), 'sh'); this.meshes = [this.hi.m, this.lo.m, this.lo2.m, this.sh.m];
   }
   pack() {
-    const M = this.mesh.instanceMatrix.array, n = this.mesh.count, A = this.attr, cp = camera.position, kf = Math.tan(camera.fov * Math.PI / 360) / 0.57735, lim = Q.level === 'alta' ? 150 : Q.level === 'media' ? 120 : 90;
+    const M = this.mesh.instanceMatrix.array, n = this.mesh.count, A = this.attr, cp = camera.position, kf = Math.tan(camera.fov * Math.PI / 360) / 0.57735, lim = Q.ultra ? 230 : Q.hi ? 150 : Q.level === 'media' ? 120 : 90;
     const shOn = sun.castShadow, st = sun.target.position, sr = sun.shadow.camera.right * 1.45, H = this.hi, L = this.lo, L2 = this.lo2, S = this.sh; H.n = L.n = L2.n = S.n = 0;
     const aA = A.aAnim.array, a0 = A.aC0.array, a1 = A.aC1.array, a2 = A.aC2.array, a3 = A.aC3.array, aK = A.aClip.array, aT = A.aTag.array, aR = A.aR.array;
     for (const D of [H, L, L2, S]) if (!D.arr) D.arr = [D.m.instanceMatrix.array, D.at.aAnim.array, D.at.aC0.array, D.at.aC1.array, D.at.aC2.array, D.at.aC3.array, D.at.aClip.array, D.at.aTag.array, D.at.aR.array];
@@ -380,14 +380,14 @@ export function build(info, opts = {}) {
   THEME = (W.map && W.map.theme) || 'arab';
   clear();
   const g = new THREE.Group(); LIFE.group = g; scene.add(g);
-  const k = Q.level === 'alta' ? 1 : Q.level === 'media' ? 0.5 : 0.18;
+  const k = Q.ultra ? 1.4 : Q.hi ? 1 : Q.level === 'media' ? 0.5 : 0.18;
   const nPeople = Math.round((opts.people ?? 2600) * k), nCars = Math.round((opts.cars ?? 1300) * k), nEnemy = opts.enemies ?? 0;
   buildGraph(info.streets || []); PLAZAS = info.plazas || [];
   const cam = info.cam;
   populate(opts, Object.assign({ noPop: info.noPop }, cam));
   for (const N of NODES) { N.tl = N.e.length >= 3 && rnd() < 0.8; N.off = rr(0, 40); }
   MALE = new HumanPool(false, Math.ceil(nPeople * 0.75) + nEnemy + 220); FEM = new HumanPool(true, Math.ceil(nPeople * 0.5) + 60);
-  INT = new HumanPool(false, Q.level === 'alta' ? 1400 : Q.level === 'media' ? 700 : 250); g.add(...MALE.meshes, ...FEM.meshes, ...INT.meshes);
+  INT = new HumanPool(false, Q.ultra ? 2100 : Q.hi ? 1400 : Q.level === 'media' ? 700 : 250); g.add(...MALE.meshes, ...FEM.meshes, ...INT.meshes);
   if (nEnemy) spawnEnemies(nEnemy, cam, opts.enemyNear ?? 260, opts.enemyFar ?? 1300);
   LIFE.patrolMax = nEnemy ? (opts.patrols ?? 2) : 0; LIFE.patrolFar = Math.max(1500, opts.enemyFar ?? 1300);
   if (nEnemy) for (let k = 0; k < Math.min(LIFE.patrolMax, 1 + (rnd() < 0.5 ? 1 : 0)); k++) spawnPatrol(cam, 400, LIFE.patrolFar);
@@ -939,7 +939,7 @@ export function update(dt) {
   if ((intT -= dt) <= 0) { intT = 0.7; refreshInterior(); } stepInterior(dt);
   MALE.flush(); FEM.flush();
   // distant cars swap to the low-detail model (distance scaled by the zoom, so the scope always shows full detail)
-  const LODD = Q.level === 'alta' ? 320 : Q.level === 'media' ? 220 : 140, k = camera.fov / 60, cx = cam.x, cy = cam.y, cz = cam.z;
+  const LODD = Q.ultra ? 480 : Q.hi ? 320 : Q.level === 'media' ? 220 : 140, k = camera.fov / 60, cx = cam.x, cy = cam.y, cz = cam.z;
   for (const c of LIFE.cars) { const P = c.P; if (c.st !== 3 && c.st !== 4) continue; _m.compose(_p.set(c.x, c.y, c.z), c.q, _s.set(1, 1, 1)); P.mesh.setMatrixAt(c.i, _m); } /* moving cars are placed as they move; only the wrecks are set again here */
   for (const t in CARP) CARP[t].pack(LODD);
   carLights();
