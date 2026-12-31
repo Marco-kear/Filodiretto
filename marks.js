@@ -4,7 +4,9 @@ import { THREE, V3, W, scene, camera, Q, rr, rnd, clamp, tex, sun, hemi, sunDir,
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new V3(), _p = new V3(), ZM = new THREE.Matrix4().makeScale(0, 0, 0);
 export const MARKS = { craters: [], group: null };
-const CMAX = 160, HMAX = 3000, WMAX = 700, NR = 9, NS = 36, VPS = NR * NS, RPC = 10, RK = [0.97, 1.02, 1.08, 1.16, 1.3, 1.5, 1.8, 2.2, 2.75];
+const CMAX = 160, HMAX = 3000, WMAX = 700, NR = 14, NS = 36, VPS = NR * NS, RPC = 10, RK = [0.97, 1.02, 1.08, 1.16, 1.3, 1.5, 1.8, 2.2, 2.75, 3.5, 4.5, 5.8, 7.4, 9.5];
+// small clods thrown out of every crater: how many each one gets depends on the quality level
+const CPC = Q.ultra ? 220 : Q.hi ? 150 : Q.level === 'media' ? 80 : 32; let CLODS = null, SKU = null; const DUSTY = { value: 1 }; export function setDusty(k) { DUSTY.value = k; } // how much dust a burst leaves lying: little on wet ground
 let CR = null, SKIRT = null, ROCKS = null, HOLES = null, WIN = null, BLOOD = null, hN = 0, wN = 0, bN = 0; const BMAX = 400;
 const GRID = new Map(); const gk = (x, z) => Math.floor(x / 64) * 4099 + Math.floor(z / 64);
 export function craterAt(x, z) {
@@ -278,10 +280,23 @@ export function init(group) {
   const aCr = new THREE.InstancedBufferAttribute(new Float32Array(CMAX * 4), 4); cg.setAttribute('aCr', aCr); const aG = new THREE.InstancedBufferAttribute(new Float32Array(CMAX * 2), 2); cg.setAttribute('aG', aG);
   CR = new THREE.InstancedMesh(cg, new THREE.ShaderMaterial({ uniforms: Object.assign({ uSun: { value: new V3() }, uSunC: { value: new THREE.Color() }, uAmb: { value: new THREE.Color() }, tDirt: { value: tex('rubble') } }, fogUniforms()), vertexShader: CR_VS, fragmentShader: CR_FS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6 }), CMAX);
   CR.count = 0; CR.frustumCulled = false; CR.renderOrder = 2; CR.userData.a = aCr; CR.userData.g = aG; group.add(CR);
-  { const sg = new THREE.BufferGeometry(), V = CMAX * VPS; sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(V * 3), 3)); sg.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(V * 3), 3)); sg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(V * 4), 4));
+  { const sg = new THREE.BufferGeometry(), V = CMAX * VPS; sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(V * 3), 3)); sg.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(V * 3), 3)); sg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(V * 4), 4)); sg.setAttribute('aEj', new THREE.BufferAttribute(new Float32Array(V * 3), 3));
     const idx = new Uint32Array(CMAX * (NR - 1) * NS * 6); let k = 0; for (let c = 0; c < CMAX; c++) for (let j = 0; j < NR - 1; j++) for (let i = 0; i < NS; i++) { const o = c * VPS, a = o + j * NS + i, b = o + j * NS + (i + 1) % NS, cc = o + (j + 1) * NS + i, d = o + (j + 1) * NS + (i + 1) % NS; idx[k++] = a; idx[k++] = b; idx[k++] = cc; idx[k++] = b; idx[k++] = d; idx[k++] = cc; }
     sg.setIndex(new THREE.BufferAttribute(idx, 1)); sg.boundingSphere = new THREE.Sphere(new V3(), 1e7);
-    SKIRT = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); SKIRT.receiveShadow = true; SKIRT.frustumCulled = false; SKIRT.renderOrder = 1; group.add(SKIRT); }
+    const sm = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); SKU = { value: 0 };
+    sm.onBeforeCompile = (sh) => { sh.uniforms.uEjT = SKU; sh.uniforms.uEjD = DUSTY; // beyond the lip the shape is not smooth: earth lies thick near the hole and breaks up into clods and specks farther out, longer along the rays; dust settles over everything in the seconds after
+      sh.vertexShader = 'attribute vec3 aEj; varying vec3 vEj; varying vec3 vEjW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vEj = aEj; vEjW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = 'uniform float uEjT, uEjD; varying vec3 vEj; varying vec3 vEjW; float eH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); } float eN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(eH(i), eH(i + vec2(1.0, 0.0)), f.x), mix(eH(i + vec2(0.0, 1.0)), eH(i + vec2(1.0, 1.0)), f.x), f.y); }\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        { float rk = vEj.x, ray = vEj.y, age = uEjT - vEj.z, k = smoothstep(1.15, 1.7, rk);
+          if (k > 0.0) { vec2 w = vEjW.xz; float n1 = eN(w * 1.7 + 7.3), n2 = eN(w * 5.9 + 1.1), n3 = eN(w * 19.0), n4 = eN(w * 0.45 + 3.0), clod = n1 * 0.38 + n2 * 0.34 + n3 * 0.28;
+            float reach = 0.7 + 1.7 * ray, dens = exp(-(rk - 1.2) / reach), th = mix(0.78, 0.12, dens);
+            float ae = smoothstep(th, th + 0.05, clod) * (1.0 - smoothstep(4.0, 7.2, rk / (0.5 + 0.5 * ray))) * smoothstep(0.1, 1.2, age);
+            float ad = 0.68 * uEjD * exp(-(rk - 1.0) / 3.3) * (0.4 + 0.6 * smoothstep(0.25, 0.7, n1 * 0.5 + n4 * 0.5)) * (1.0 - smoothstep(6.8, 9.3, rk)) * smoothstep(0.8, 8.0, age);
+            vec3 dust = mix(diffuseColor.rgb * 1.3, vec3(0.37, 0.33, 0.27), 0.6) * (0.9 + 0.2 * n2), ej = diffuseColor.rgb * (0.62 + 0.6 * n3) * (0.85 + 0.3 * n2);
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(dust, ej, ae), k); diffuseColor.a = mix(diffuseColor.a, max(ae * 0.97, ad), k); } }`); };
+    SKIRT = new THREE.Mesh(sg, sm); SKIRT.receiveShadow = true; SKIRT.frustumCulled = false; SKIRT.renderOrder = 1.5; group.add(SKIRT); }
+  { const cgeo = new THREE.IcosahedronGeometry(1, 0); { const P = cgeo.attributes.position, seen = new Map(); for (let i = 0; i < P.count; i++) { const k = P.getX(i).toFixed(3) + ',' + P.getY(i).toFixed(3) + ',' + P.getZ(i).toFixed(3); let f = seen.get(k); if (!f) seen.set(k, (f = 0.72 + 0.5 * hsh(seen.size, 17))); P.setXYZ(i, P.getX(i) * f, P.getY(i) * f, P.getZ(i) * f); } cgeo.computeVertexNormals(); } /* a lump, not a solid of geometry: every corner pushed in or out a little */ CLODS = new THREE.InstancedMesh(cgeo, new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), CMAX * CPC); CLODS.count = 0; CLODS.castShadow = Q.hi; CLODS.receiveShadow = true; CLODS.frustumCulled = false;
+    CLODS.setColorAt(0, _col.set(0x5a4a3a)); CLODS.userData.top = 0; group.add(CLODS); }
   ROCKS = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true, map: tex('rubble') }), CMAX * RPC); ROCKS.count = CMAX * RPC; ROCKS.castShadow = true; ROCKS.receiveShadow = true; ROCKS.frustumCulled = false;
   for (let i = 0; i < CMAX * RPC; i++) { ROCKS.setMatrixAt(i, ZM); ROCKS.setColorAt(i, _col.set(0x6a5a48)); } group.add(ROCKS);
   const hg = new THREE.PlaneGeometry(1, 1); const aH = new THREE.InstancedBufferAttribute(new Float32Array(HMAX * 4), 4); hg.setAttribute('aW', aH);
@@ -305,7 +320,7 @@ export function crater(x, z, R, D, scorch = 1, raw = false) {
   if (!CR || R < 0.35) return null;
   if (!raw) for (const c of MARKS.craters) if (!c.noBowl && Math.hypot(c.x - x, c.z - z) < Math.max(c.R, R) * 0.5) { c.R = Math.max(c.R, R * 1.05); c.D = Math.min(c.D + D * 0.4, c.R * 0.6); writeCrater(c); return c; }
   const H0 = W.H0 || W.H, h = Math.max(1.5, R * 0.5), gx = (H0(x + h, z) - H0(x - h, z)) / (2 * h), gz = (H0(x, z + h) - H0(x, z - h)) / (2 * h), y = H0(x, z) + 0.04;
-  const c = { x, z, y, R, D, D0: D, gx, gz, scorch, k: soilKind(x, z), seed: rnd() * 100, i: MARKS.craters.length % CMAX, noBowl: raw, cone: raw }; MARKS.craters.push(c); if (MARKS.craters.length > CMAX) { const old = MARKS.craters.shift(); for (const k of keysOf(old)) { const a = GRID.get(k); if (a) a.splice(a.indexOf(old), 1); } }
+  const c = { x, z, y, R, D, D0: D, gx, gz, scorch, t0: raw === 'old' || scorch < 1 ? -100 : NOW, k: soilKind(x, z), seed: rnd() * 100, i: MARKS.craters.length % CMAX, noBowl: raw, cone: raw }; MARKS.craters.push(c); if (MARKS.craters.length > CMAX) { const old = MARKS.craters.shift(); for (const k of keysOf(old)) { const a = GRID.get(k); if (a) a.splice(a.indexOf(old), 1); } }
   for (const k of keysOf(c)) { let a = GRID.get(k); if (!a) GRID.set(k, (a = [])); a.push(c); }
   writeCrater(c); return c;
 }
@@ -330,22 +345,24 @@ const PAL = [ // crest, ejecta, rays, clods (sRGB)
   [[0.74, 0.6, 0.42], [0.84, 0.72, 0.54], [0.9, 0.8, 0.62], [0.62, 0.5, 0.35]],
   [[0.3, 0.27, 0.24], [0.78, 0.8, 0.82], [0.95, 0.96, 0.98], [0.36, 0.32, 0.28]],
   [[0.4, 0.39, 0.37], [0.5, 0.49, 0.47], [0.6, 0.59, 0.57], [0.3, 0.29, 0.28]]];
-const _col = new THREE.Color(), _c2 = new THREE.Color();
+const _col = new THREE.Color(), _c2 = new THREE.Color(), _eu = new THREE.Euler();
 const hsh = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 function writeSkirt(c, hide) {
   const g = SKIRT.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, C = g.attributes.color.array, o = c.i * VPS;
-  if (hide) { P.fill(0, o * 3, (o + VPS) * 3); for (let r = 0; r < RPC; r++) ROCKS.setMatrixAt(c.i * RPC + r, ZM); }
+  const E = g.attributes.aEj.array, wet = W.hasWater;
+  if (hide) { P.fill(0, o * 3, (o + VPS) * 3); for (let r = 0; r < RPC; r++) ROCKS.setMatrixAt(c.i * RPC + r, ZM); if (CLODS) { for (let r = 0; r < CPC; r++) CLODS.setMatrixAt(c.i * CPC + r, ZM); CLODS.instanceMatrix.needsUpdate = true; } }
   else {
     const R = c.R, D = c.D, rimH = 0.2 * D + 0.04, ejH = 0.11 * D + 0.02, pal = PAL[c.k || 0], nRay = 5 + Math.floor(hsh(c.seed, 1) * 6), ph = hsh(c.seed, 2) * 6.28;
     for (let j = 0; j < NR; j++) for (let i = 0; i < NS; i++) {
       const v = o + j * NS + i, a = i / NS * 6.2832 + hsh(c.seed, i) * 0.05, rk = RK[j] * (1 + (j > 0 ? 0.07 * (hsh(c.seed + j, i) - 0.5) : 0)), ray = 0.45 + 1.1 * Math.pow(Math.abs(Math.sin(a * nRay * 0.5 + ph)), 3);
       const x = c.x + Math.cos(a) * rk * R, z = c.z + Math.sin(a) * rk * R, s2 = rk * rk, own = s2 < 1 ? D * (1 - Math.pow(s2, 1.3)) : 0;
       const th = rimH * Math.exp(-(((rk - 1.07) / 0.13) ** 2)) * (0.8 + 0.4 * hsh(c.seed, i * 3)) + (rk > 1.04 ? ejH * Math.max(0, Math.pow(1.1 / rk, 3) - 0.07) * ray : 0);
-      P[v * 3] = x; P[v * 3 + 1] = W.H(x, z) + own + th + 0.05; P[v * 3 + 2] = z;
+      const gh = W.H(x, z); P[v * 3] = x; P[v * 3 + 1] = gh + own + th + 0.15 + 0.004 * rk; /* a hand above the ground, so the earth lies over a road too */ P[v * 3 + 2] = z;
+      E[v * 3] = wet && gh < 0.25 ? 99 : rk; E[v * 3 + 1] = Math.min(1.55, ray); E[v * 3 + 2] = c.t0 || 0; /* how far out, how strong the ray here, when the shell fell (under water nothing shows) */
       const e = (rk - 1) / 1.75, w = clamp(e * 1.6, 0, 1), n = hsh(c.seed + i, j);
       _col.setRGB(...pal[0]).lerp(_c2.setRGB(...pal[1]), w).lerp(_c2.setRGB(...pal[2]), clamp((ray - 0.9) * 0.6, 0, 0.7) * w).lerp(_c2.setRGB(...pal[3]), n < 0.18 ? 0.6 : 0);
       const sc = c.scorch * Math.exp(-(((rk - 1) / 0.35) ** 2)) * (c.k === 1 ? 0.45 : 0.75); _col.lerp(_c2.setRGB(0.07, 0.06, 0.05), sc).multiplyScalar(0.92 + 0.16 * n);
-      _col.convertSRGBToLinear(); C[v * 4] = _col.r; C[v * 4 + 1] = _col.g; C[v * 4 + 2] = _col.b; C[v * 4 + 3] = j >= NR - 1 ? 0 : j >= NR - 2 ? 0.55 : j === 0 ? 0.85 : 1;
+      _col.convertSRGBToLinear(); C[v * 4] = _col.r; C[v * 4 + 1] = _col.g; C[v * 4 + 2] = _col.b; C[v * 4 + 3] = j === 0 ? 0.85 : 1;
     }
     for (let j = 0; j < NR; j++) for (let i = 0; i < NS; i++) { // normals from the neighbours
       const v = o + j * NS + i, a = o + Math.min(NR - 1, j + 1) * NS + i, b = o + Math.max(0, j - 1) * NS + i, l = o + j * NS + (i + 1) % NS, r = o + j * NS + (i + NS - 1) % NS;
@@ -357,7 +374,22 @@ function writeSkirt(c, hide) {
       _q.setFromEuler(new THREE.Euler(hsh(r, c.seed) * 6, hsh(r + 1, c.seed) * 6, hsh(r + 2, c.seed) * 6)); _m.compose(_p.set(x, W.H(x, z) + sz * 0.35, z), _q, _s.set(sz * (0.8 + 0.5 * hsh(r, 3)), sz * 0.6, sz)); ROCKS.setMatrixAt(ii, _m);
       _col.setRGB(...pal3[c.k === 1 ? 3 : r % 2 ? 0 : 3]).multiplyScalar(0.85 + 0.3 * hsh(r, c.seed)); ROCKS.setColorAt(ii, _col); }
   }
-  for (const k of ["position", "normal", "color"]) { const at = g.attributes[k], n = at.itemSize; at.addUpdateRange(o * n, VPS * n); at.needsUpdate = true; }
+  if (!hide && CLODS) { // the earth that came out: heaps of small clods round the lip and along the rays, single crumbs flung farther. Where it all lies is fixed by the crater's own number, so a crater redrawn keeps its heaps
+    const R = c.R, pal = PAL[c.k || 0], n = Math.min(CPC, Math.round(CPC * clamp(0.3 + R * 0.28, 0.35, 1))), nRay = 5 + Math.floor(hsh(c.seed, 1) * 6), ph = hsh(c.seed, 2) * 6.28, heaps = Math.max(4, Math.round(n / 8)), big = clamp(0.1 + R * 0.04, 0.12, 0.34), rimH = 0.2 * c.D + 0.04, ejH = 0.11 * c.D + 0.02, up = (rk, ray) => rimH * Math.exp(-(((rk - 1.07) / 0.13) ** 2)) + ejH * Math.max(0, Math.pow(1.1 / rk, 3) - 0.07) * ray + 0.13; // the thrown earth already lies this deep here: what falls on it lies on top
+    for (let r = 0; r < CPC; r++) { const ii = c.i * CPC + r; if (r >= n || c.k === 2 && r % 3) { CLODS.setMatrixAt(ii, ZM); continue; }
+      const hp = r % heaps, inHeap = r < n * 0.72; let a, rk, sz, lift = 0;
+      if (inHeap) { const ha = hsh(c.seed + 3, hp) * 6.2832, ray = 0.45 + 1.1 * Math.pow(Math.abs(Math.sin(ha * nRay * 0.5 + ph)), 3), hr = 1.08 + Math.pow(hsh(c.seed + 5, hp), 1.7) * (1.2 + 1.9 * ray), lvl = Math.floor(r / heaps), sp = (0.2 + 0.14 * hsh(hp, c.seed)) * Math.max(0.8, Math.min(2.4, R * 0.5)) / (1 + lvl * 0.35);
+        const base = lvl === 0, ox = base ? 0 : (hsh(c.seed + r, 11) - 0.5) * 2 * sp, oz = base ? 0 : (hsh(c.seed + r, 13) - 0.5) * 2 * sp, hh = sp * (0.3 + 0.22 * hsh(hp, 21)); a = ha; rk = hr; sz = big * (0.35 + 0.65 * hsh(r, c.seed + 2)) / (1 + lvl * 0.18); lift = hh * 0.5 * Math.max(0, 1 - Math.hypot(ox, oz) / (sp * 1.5)) + (lvl - 1) * sz * 0.2;
+        const x = c.x + Math.cos(a) * rk * R + ox, z = c.z + Math.sin(a) * rk * R + oz, gy = W.H(x, z); if (wet && gy < 0.25) { CLODS.setMatrixAt(ii, ZM); continue; }
+        const u0 = up(Math.hypot(x - c.x, z - c.z) / R, ray);
+        if (base) { _q.setFromEuler(_eu.set((hsh(r, 31) - 0.5) * 0.3, hsh(r, c.seed) * 6.28, (hsh(r, 33) - 0.5) * 0.3)); _m.compose(_p.set(x, gy + u0 - hh * 0.25, z), _q, _s.set(sp * (1.25 + 0.6 * hsh(r, 3)), hh, sp * (1.25 + 0.6 * hsh(r, 4)))); } // the heap itself: a low mound of loose earth, half sunk in the ground, with clods lying on and round it
+        else { _q.setFromEuler(_eu.set(hsh(r, c.seed) * 6, hsh(r + 1, c.seed) * 6, hsh(r + 2, c.seed) * 6)); _m.compose(_p.set(x, gy + u0 + sz * 0.3 + lift, z), _q, _s.set(sz * (0.8 + 0.6 * hsh(r, 3)), sz * (0.5 + 0.3 * hsh(r, 5)), sz)); } }
+      else { a = hsh(c.seed, r + 140) * 6.2832; const ray = 0.45 + 1.1 * Math.pow(Math.abs(Math.sin(a * nRay * 0.5 + ph)), 3); rk = 1.1 + Math.pow(hsh(c.seed, r + 180), 1.4) * (2.2 + 3.6 * ray); sz = big * (0.18 + 0.4 * hsh(r, c.seed + 7));
+        const x = c.x + Math.cos(a) * rk * R, z = c.z + Math.sin(a) * rk * R, gy = W.H(x, z); if (wet && gy < 0.25) { CLODS.setMatrixAt(ii, ZM); continue; }
+        _q.setFromEuler(_eu.set(hsh(r, c.seed) * 6, hsh(r + 1, c.seed) * 6, hsh(r + 2, c.seed) * 6)); _m.compose(_p.set(x, gy + up(rk, ray) + sz * 0.3, z), _q, _s.set(sz * (0.8 + 0.6 * hsh(r, 3)), sz * 0.55, sz)); }
+      CLODS.setMatrixAt(ii, _m); _col.setRGB(...pal[r < heaps && inHeap ? 1 : r % 4 === 0 ? 3 : r % 4 === 1 ? 0 : 2]).multiplyScalar(0.82 + 0.4 * hsh(r, c.seed + 9)).convertSRGBToLinear(); CLODS.setColorAt(ii, _col); }
+    CLODS.count = Math.max(CLODS.count, (c.i + 1) * CPC); CLODS.instanceMatrix.needsUpdate = true; if (CLODS.instanceColor) CLODS.instanceColor.needsUpdate = true; }
+  for (const k of ["position", "normal", "color", "aEj"]) { const at = g.attributes[k], n = at.itemSize; at.addUpdateRange(o * n, VPS * n); at.needsUpdate = true; }
   ROCKS.instanceMatrix.needsUpdate = true; if (ROCKS.instanceColor) ROCKS.instanceColor.needsUpdate = true;
 }
 export function bulletHole(p, n, size = 0.25, B = null) {
@@ -379,7 +411,7 @@ export function clearAround(x, z, r) { // building gone: its holes and windows g
 }
 export function update(dt, time) {
   if (!CR) return; const u = CR.material.uniforms; syncFog(u); u.uSun.value.copy(sunDir); u.uSunC.value.copy(sun.color).multiplyScalar(sun.intensity * 0.32); u.uAmb.value.copy(hemi.color).multiplyScalar(hemi.intensity * 0.5);
-  NOW = time; if (BORE && BORE.userData.n) { const b = BORE.material.uniforms; b.uTime.value = time; syncFog(b); b.uSun.value.copy(u.uSun.value); b.uSunC.value.copy(u.uSunC.value); b.uAmb.value.copy(u.uAmb.value); }
+  NOW = time; if (SKU) SKU.value = time; if (BORE && BORE.userData.n) { const b = BORE.material.uniforms; b.uTime.value = time; syncFog(b); b.uSun.value.copy(u.uSun.value); b.uSunC.value.copy(u.uSunC.value); b.uAmb.value.copy(u.uAmb.value); }
   WIN.material.uniforms.uTime.value = time; syncFog(WIN.material.uniforms); { const A = WIN.material.uniforms.uAmb.value.copy(hemi.color).multiplyScalar(hemi.intensity), k = sun.intensity * 0.12; A.r += sun.color.r * k; A.g += sun.color.g * k; A.b += sun.color.b * k; HOLES.material.uniforms.uAmb.value.copy(A); syncFog(HOLES.material.uniforms); }
   if (HOOK.standing) { // a window or a bullet hole lives only as long as the piece of wall it is in: a few are checked every frame
     let ch = false; for (let k = 0; k < 40 && WIN.count; k++) { const i = swW++ % WIN.count, B = WINB[i]; if (B && !HOOK.standing(B, WINQ[i].x, WINQ[i].y, WINQ[i].z)) { WIN.setMatrixAt(i, ZM); WINB[i] = null; WINP[i] = null; ch = true; } } if (ch) WIN.instanceMatrix.needsUpdate = true;

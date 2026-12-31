@@ -74,12 +74,12 @@ function card(G, R, c, face, tip, nrm, s, tx, ty, col, bend) {
   _f.set(face[0], face[1], face[2]).normalize(); _h.set(tip[0], tip[1], tip[2]);
   _r.crossVectors(_h, _f); if (_r.lengthSq() < 1e-4) _r.crossVectors(_h.set(0.3, 0.2, 1), _f); _r.normalize(); _u.crossVectors(_f, _r).normalize();
   const roll = R.r(-0.45, 0.45); _q.setFromAxisAngle(_f, roll); _r.applyQuaternion(_q); _u.applyQuaternion(_q);
-  const h = s / 2, flip = R() < 0.5 ? 1 : 0, u0 = (tx + 0.02) / 4, u1 = (tx + 0.98) / 4, vt = (ty + 0.02) / 4, vb = (ty + 0.98) / 4, cols = bend ? [-1, 0, 1] : [-1, 1], idx = [];
+  const h = s / 2, flip = R() < 0.5 ? 1 : 0, u0 = (tx + 0.02) / 4, u1 = (tx + 0.98) / 4, vt = (ty + 0.02) / 4, vb = (ty + 0.98) / 4, cols = bend ? [-1, 0, 1] : [-1, 1], idx = [], rid = 1 + ((G.cards = (G.cards || 0) + 1) * 0.61803398875 % 1) * 0.999;
   for (const row of [-1, 1]) for (const cx of cols) {
     const lift = cx === 0 ? s * bend : 0, x = c[0] + _r.x * cx * h + _u.x * row * h + _f.x * lift, y = c[1] + _r.y * cx * h + _u.y * row * h + _f.y * lift, z = c[2] + _r.z * cx * h + _u.z * row * h + _f.z * lift;
     _nb.set(nrm[0] + (_r.x * cx + _u.x * row) * 0.3, nrm[1] + (_r.y * cx + _u.y * row) * 0.3, nrm[2] + (_r.z * cx + _u.z * row) * 0.3).normalize();
     const uu = (cx + 1) / 2, k = row < 0 ? 0.9 : 1.06;
-    idx.push(G.v(x, y, z, _nb.x, _nb.y, _nb.z, u0 + (u1 - u0) * (flip ? 1 - uu : uu), row < 0 ? vb : vt, col[0] * k, col[1] * k, col[2] * k, 1));
+    idx.push(G.v(x, y, z, _nb.x, _nb.y, _nb.z, u0 + (u1 - u0) * (flip ? 1 - uu : uu), row < 0 ? vb : vt, col[0] * k, col[1] * k, col[2] * k, rid));
   }
   const w = cols.length; for (let i = 0; i < w - 1; i++) G.i.push(idx[i], idx[i + 1], idx[w + i + 1], idx[i], idx[w + i + 1], idx[w + i]);
 }
@@ -148,13 +148,13 @@ function conifer(GW, GL, R, S, lv) {
   const levels = [18, 11][lv], per = [7, 6][lv], T = S.tint;
   const bough = (y, a, L, droop, w, shade, curtain) => {
     const ca = Math.cos(a), sa = Math.sin(a), cd = Math.cos(droop), sd = Math.sin(droop), ax = at(pts, y), b = [ax[0] + ca * 0.01, y, ax[2] + sa * 0.01], t = [ax[0] + ca * L * cd, y - L * sd + L * 0.1, ax[2] + sa * L * cd];
-    const sx = -sa, sz = ca, eave = w * 0.8, idx = [], fl = R() < 0.5 ? 1 : 0;
+    const sx = -sa, sz = ca, eave = w * 0.8, idx = [], fl = R() < 0.5 ? 1 : 0, rid = 1 + ((GL.cards = (GL.cards || 0) + 1) * 0.61803398875 % 1) * 0.999;
     for (const [P, kk, vv, ww] of [[b, 0.46 * shade, 0.98, 1], [t, shade, 0.02, 0.8]]) for (const cx of [-1, 0, 1]) {
       const nx = ca * 0.45 + sx * cx * 0.55, ny = 0.8, nz = sa * 0.45 + sz * cx * 0.55, nl = Math.hypot(nx, ny, nz), k = kk * R.r(0.9, 1.1) * (cx ? 0.9 : 1.05), uu = (cx + 1) / 2;
-      idx.push(GL.v(P[0] + sx * cx * w * ww, P[1] - (cx ? eave * ww : 0), P[2] + sz * cx * w * ww, nx / nl, ny / nl, nz / nl, ((fl ? 1 - uu : uu) * 0.96 + 0.02) / 4, (3 + vv) / 4, T[0] * k, T[1] * k, T[2] * k, 1)); }
+      idx.push(GL.v(P[0] + sx * cx * w * ww, P[1] - (cx ? eave * ww : 0), P[2] + sz * cx * w * ww, nx / nl, ny / nl, nz / nl, ((fl ? 1 - uu : uu) * 0.96 + 0.02) / 4, (3 + vv) / 4, T[0] * k, T[1] * k, T[2] * k, rid)); }
     for (let i = 0; i < 2; i++) GL.i.push(idx[i], idx[i + 1], idx[3 + i + 1], idx[i], idx[3 + i + 1], idx[3 + i]);
     if (curtain) { const hb = w * 1.25, ht = w * 0.55, nl = Math.hypot(ca * 0.7, 0.55, sa * 0.7), c = [];
-      for (const [P, kk, vv, hh] of [[b, 0.42 * shade, 0.98, hb], [t, 0.9 * shade, 0.02, ht]]) for (const lo of [0, 1]) { const k = kk * (lo ? 0.72 : 1); c.push(GL.v(P[0], P[1] - lo * hh, P[2], ca * 0.7 / nl, 0.55 / nl, sa * 0.7 / nl, (lo ? 0.03 : 0.5) / 4, (3 + vv) / 4, T[0] * k, T[1] * k, T[2] * k, 1)); }
+      for (const [P, kk, vv, hh] of [[b, 0.42 * shade, 0.98, hb], [t, 0.9 * shade, 0.02, ht]]) for (const lo of [0, 1]) { const k = kk * (lo ? 0.72 : 1); c.push(GL.v(P[0], P[1] - lo * hh, P[2], ca * 0.7 / nl, 0.55 / nl, sa * 0.7 / nl, (lo ? 0.03 : 0.5) / 4, (3 + vv) / 4, T[0] * k, T[1] * k, T[2] * k, rid)); }
       GL.i.push(c[0], c[1], c[3], c[0], c[3], c[2]); }
     return [b, t];
   };
@@ -230,7 +230,7 @@ export function floraParts(sp, forest = false) {
   const S = SPECIES[sp], l = Q.level, key = sp + '|' + l + (forest ? 'f' : ''), far = (l === 'ultra' ? 0.88 : l === 'alta' ? 0.8 : l === 'media' ? 0.66 : 0.58) * (forest ? 0.62 : 1), set = forest ? 1 : 0; /* in a wood the crowns close on each other: each one can be thinner */
   const G = (GEOS[key] ||= (() => {
     const out = {}, lv = S.shrub ? (l === 'bassa' ? [2] : [1, 2]) : l === 'ultra' || l === 'alta' ? [0, 1, 2] : l === 'media' ? [1, 2] : [2];
-    for (const v of lv) { const g = grow(sp, v, far); if (v > 0) { const M = new Geo(); M.add(g.GW).add(g.GL); out[v] = { m: M.build(1 / S.wf, true) }; } else out[v] = { w: g.GW.build(1 / S.wf, false), l: g.GL.build(1 / S.wf, false) }; }
+    for (const v of lv) { const g = grow(sp, v, far); if (v > 0) { const M = new Geo(); M.add(g.GW).add(g.GL); out[v] = { m: M.build(1 / S.wf, true) }; } else out[v] = { w: g.GW.build(1 / S.wf, false), l: g.GL.build(1 / S.wf, true) }; }
     out.lv = lv; return out; })());
   const parts = [], two = G.lv.length === 2, one = G.lv.length === 1;
   for (const v of G.lv) {
@@ -239,4 +239,30 @@ export function floraParts(sp, forest = false) {
     else { const Wm = mats('w', band, set), Lm = mats('l', band, set); parts.push({ geo: G[v].w, mat: Wm.m, depth: Wm.d, part: 'w', lv: v }, { geo: G[v].l, mat: Lm.m, depth: Lm.d, part: 'l', lv: v }); }
   }
   return parts;
+}
+
+/* ---------- a tree broken by a blast: the top that comes down, the stump that stays ---------- */
+const TOPS = {};
+// the part of a tree above the break, with the break at the origin: { geo, mat, depth, cut } (cut: height of the break as a fraction of the tree)
+export function floraTop(sp) {
+  const S = SPECIES[sp], key = sp + '|' + Q.level; if (TOPS[key]) return TOPS[key];
+  const parts = floraParts(sp), src = (parts.find((p) => p.lv === 1) || parts[parts.length - 1]).geo, cut = S.shape === 'cone' ? 0.14 : S.shape === 'column' ? 0.16 : Math.max(0.1, S.trunk * 0.55);
+  const P = src.attributes.position.array, N = src.attributes.normal.array, U = src.attributes.uv.array, C = src.attributes.color.array, K = src.attributes.aKind.array, I = src.index.array, G = new Geo(), map = new Map();
+  const put = (i) => { let j = map.get(i); if (j === undefined) { j = G.v(P[i * 3], Math.max(0, P[i * 3 + 1] - cut), P[i * 3 + 2], N[i * 3], N[i * 3 + 1], N[i * 3 + 2], U[i * 2], U[i * 2 + 1], C[i * 3], C[i * 3 + 1], C[i * 3 + 2], K[i]); map.set(i, j); } return j; };
+  for (let t = 0; t < I.length; t += 3) { const a = I[t], b = I[t + 1], c = I[t + 2]; if (Math.max(P[a * 3 + 1], P[b * 3 + 1], P[c * 3 + 1]) <= cut) continue; G.i.push(put(a), put(b), put(c)); }
+  const M = mats('m', -1, 0);
+  return (TOPS[key] = { geo: G.build(1, true), mat: M.m, depth: M.d, cut });
+}
+let STUMP = null;
+// a stump: 1 high and 1 in radius, torn open at the top, pale splinters standing up from the bark
+export function floraStump() {
+  if (STUMP) return STUMP;
+  const G = new Geo(), R = dice(4711), n = 9, bark = [0.42, 0.36, 0.3], pale = [0.9, 0.76, 0.52];
+  tube(G, [[0, -0.05, 0], [0, 0.12, 0], [0, 0.8, 0]], [1.7, 1.2, 1], n, bark, { ur: 2, flare: 2.1, vs: 1 });
+  for (let i = 0; i < n; i++) { // the torn edge: a tooth of split wood on every side, and the pale heart
+    const a0 = i / n * TAU, a1 = (i + 1) / n * TAU, am = (a0 + a1) / 2, h = R.r(0.95, 1.5), r = R.r(0.55, 0.95);
+    const A = G.v(Math.cos(a0), 0.8, Math.sin(a0), Math.cos(am), 0.3, Math.sin(am), 0, 0, pale[0] * 0.8, pale[1] * 0.8, pale[2] * 0.8, 0), B = G.v(Math.cos(a1), 0.8, Math.sin(a1), Math.cos(am), 0.3, Math.sin(am), 0.2, 0, pale[0] * 0.8, pale[1] * 0.8, pale[2] * 0.8, 0), T = G.v(Math.cos(am) * r, h, Math.sin(am) * r, Math.cos(am), 0.5, Math.sin(am), 0.1, 0.3, pale[0], pale[1], pale[2], 0), O = G.v(0, 0.72, 0, 0, 1, 0, 0.1, 0.1, pale[0] * 0.7, pale[1] * 0.7, pale[2] * 0.7, 0);
+    G.i.push(A, T, B, B, T, A, A, B, O); }
+  const M = mats('w', -1, 0);
+  return (STUMP = { geo: G.build(1, false), mat: M.m, depth: M.d });
 }

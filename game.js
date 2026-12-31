@@ -13,6 +13,7 @@ import * as SVC from './services.js';
 import { makeWater, WAVES, WAKES, addWave, waveAmp, etaAt, depthAt, coastDist, shoal } from './water.js';
 import { buildNature } from './nature.js';
 import { buildRoads } from './roads.js';
+import { dressTown, tidyWorld, onRoad, nearHouse } from './town.js';
 import { initAir, updateAir } from './air.js';
 import { AIRT, initTraffic, updateTraffic, hitAir, damageAir, callRecon, makeAlly } from './traffic.js';
 import * as CAR from './career.js';
@@ -36,7 +37,7 @@ const S = {
   strikes: [], quakes: [], waves: [], expo: 0, arsenal: null, weapon: 'tow', free: false, focus: 900, focusT: 0, hp: 100, trigger: false, nades: [], depots: [], depotsDown: 0,
   weatherSel: (() => { try { return localStorage.getItem('filoguidato-meteo') || 'casuale'; } catch (e) { return 'casuale'; } })(), timeSel: (() => { try { return localStorage.getItem('filoguidato-ora') || 'casuale'; } catch (e) { return 'casuale'; } })(),
 };
-window.__G = { S, W, scene, camera, renderer, step: null, manual: false, veh: (type) => buildVehicle(type) }; window.__MK = MK; window.__POST = POST; Object.defineProperty(window, '__AIRT', { get: () => AIRT.list });
+window.__G = { S, W, scene, camera, renderer, exHE: (...a) => exHE(...a), step: null, manual: false, veh: (type) => buildVehicle(type) }; window.__MK = MK; window.__POST = POST; Object.defineProperty(window, '__AIRT', { get: () => AIRT.list });
 
 /* ======================= paths & vehicles ======================= */
 class Path {
@@ -431,6 +432,13 @@ function explode(p, s = 1, kind = 'veh') { exHE(p, s, kind); }
 WORLD.FX.explode = (p, s, kind) => exHE(p, s, kind, 3 * Math.pow(s, 0.9)); // tanks, barrels, cylinders: a fireball and a blast, few lethal fragments
 WORLD.FX.boom = (p, s) => sfxBoom(camera.position.distanceTo(p), false);
 WORLD.FX.onBlast = (p, R, o) => { if (S.tac) tacWorldBlast(p, R, o); };
+const _fgp = new V3(), _fgd = new V3();
+WORLD.FX.fragMark = (p, B, dir, power) => { // the splinter is followed back to the face it came through, and leaves its mark there
+  if (!B || B.st === 'gone' || camera.position.distanceToSquared(p) > 1500 * 1500) return; _fgp.copy(p); _fgd.copy(dir);
+  const tx = dir.x > 0.01 ? (B.x - B.w / 2 - p.x) / dir.x : dir.x < -0.01 ? (B.x + B.w / 2 - p.x) / dir.x : -1e9, tz = dir.z > 0.01 ? (B.z - B.d / 2 - p.z) / dir.z : dir.z < -0.01 ? (B.z + B.d / 2 - p.z) / dir.z : -1e9, t = Math.max(tx, tz);
+  if (t > -4 && t <= 0.01) _fgp.addScaledVector(dir, t); wallHit(_fgp, B, { dmg: 28 + 30 * power }, _fgd);
+  if (rnd() < 0.6) puff(_fgp, [0.7, 0.67, 0.6, 0.5], 0.8); };
+WORLD.FX.glass = (p, amt) => { const d = camera.position.distanceTo(p); if (d < 900 && amt > 0.05) sfxGlass(d); };
 WORLD.FX.onCellsLost = (b, frac) => { if (S.tac) tacBldWorld(b, frac, false); if (S.battle) bBldHit(b, frac, false); const r = LIFE_M.buildingHit(b, frac * 1.6); casualtyNote(r, b); if (b.pop > 0) { const n = Math.min(10, Math.ceil(b.pop * rr(0.05, 0.12))); QUEUE.push({ t: rr(1, 4), fn: () => LIFE_M.evacuate(b, n) }); } };
 MK.HOOK.standing = (B, x, y, z) => WORLD.standingAt(B, x, y, z);
 WORLD.FX.onCollapse = (b) => { FARS.dirty = true; if (S.tac) tacBldWorld(b, 1, true); if (S.battle) bBldHit(b, 1, true); const r = LIFE_M.buildingHit(b, 0.85); casualtyNote(r, b); if (b.pop > 0) LIFE_M.evacuate(b, Math.min(6, b.pop)); MK.clearAround(b.x, b.z, Math.max(b.w, b.d)); if (S.mode === 'play') SVC.roadBlock(b.x, b.z, Math.max(b.w, b.d) * 0.5 + 6, 'rubble', b); };
@@ -576,7 +584,7 @@ function exHE(p, s = 1, kind = 'ground', frag = 8 * Math.pow(s, 0.9)) {
     if (onG && p.y - gy0 < 6) { const so0 = soilAt(p), nr = Math.min(64, 18 + 12 * s); for (let i = 0; i < nr; i++) { const a = i / nr * 6.283 + rr(-0.1, 0.1), v = rr(34, 52) * sq; SMK.spawn({ x: p.x + Math.cos(a) * s, y: gy0 + 0.4, z: p.z + Math.sin(a) * s, vx: Math.cos(a) * v, vy: rr(0.3, 1.6), vz: Math.sin(a) * v, life: rr(0.9, 1.7), s0: 1.2 * s, s1: rr(4, 7) * s, c0: [so0.d0[0], so0.d0[1], so0.d0[2], 0.5], c1: [so0.d1[0], so0.d1[1], so0.d1[2], 0], tile: ri(0, 1), drag: 2.4 }); } }
     for (let i = 0; i < Math.min(36, 2 + 7 * s); i++) { const a = rr(0, 6.283), r0 = rr(0, 1.3) * s; QUEUE.push({ t: rr(0.12, 0.9), fn: () => ADD.spawn({ x: p.x + Math.cos(a) * r0, y: p.y + rr(1, 4) * s, z: p.z + Math.sin(a) * r0, vx: Math.cos(a) * rr(0.5, 3), vy: rr(5, 13) * sq, vz: Math.sin(a) * rr(0.5, 3), life: rr(0.45, 1.0), s0: rr(1.1, 1.9) * s, s1: rr(2.6, 4.4) * s, c0: [2.0, 0.65, 0.14, 0.8], c1: [0.4, 0.06, 0.01, 0], tile: 2, drag: 1.2, grav: -2 }) }); }
     for (let i = 0; i < Math.min(60, 10 + 12 * s); i++) { rdir(_v); const v = rr(10, 34) * sq; ADD.spawn({ x: p.x, y: p.y + 0.8, z: p.z, vx: _v.x * v, vy: Math.abs(_v.y) * v + rr(6, 14), vz: _v.z * v, life: rr(2.2, 5), s0: rr(0.22, 0.5), s1: 0.08, c0: [6, 2.6, 0.6, 1], c1: [1.2, 0.15, 0.02, 0.6], tile: 3, drag: 0.25, grav: 9.8 }); }
-    if (s >= 2 && onG) for (let i = 0; i < Math.min(7, Math.round(s * 1.5)); i++) { const a = rr(0, 6.283), r0 = rr(3, 9) * sq, x = p.x + Math.cos(a) * r0, z = p.z + Math.sin(a) * r0; if (!(W.hasWater && W.H(x, z) < 0.3)) QUEUE.push({ t: rr(0.4, 1.2), fn: () => WORLD.ignite(x, W.H(x, z) + 0.2, z, rr(0.25, 0.5), rr(8, 22), null) }); } // burning scraps scattered around
+    if (s >= 3 && onG) for (let i = 0; i < Math.min(3, Math.round(s * 0.5)); i++) { const a = rr(0, 6.283), r0 = rr(3, 9) * sq, x = p.x + Math.cos(a) * r0, z = p.z + Math.sin(a) * r0; if (rnd() < 0.5 && !(W.hasWater && W.H(x, z) < 0.3)) QUEUE.push({ t: rr(0.4, 1.2), fn: () => WORLD.ignite(x, W.H(x, z) + 0.2, z, rr(0.25, 0.5), rr(8, 22), null) }); } // burning scraps scattered around
   }
   const nf = Math.min(60, 14 * s);
   for (let i = 0; i < nf; i++) { rdir(_v); ADD.spawn({ x: p.x + _v.x * s, y: p.y + Math.abs(_v.y) * s + 0.5, z: p.z + _v.z * s, vx: _v.x * rr(5, 15) * s, vy: Math.abs(_v.y) * rr(5, 14) * s + 3, vz: _v.z * rr(5, 15) * s, life: rr(0.35, 0.8) * (0.8 + s * 0.15), s0: rr(2, 3.5) * s, s1: rr(5, 9.5) * s, c0: [7.5, 3.4, 1, 1], c1: [1.2, 0.25, 0.05, 0], tile: 2, drag: 2.6, grav: -3 }); }
@@ -636,7 +644,7 @@ function exNuke(p, Y) {
   const rg = take(RINGS); BIG.push({ kind: 'ring', m: rg, p: p.clone(), t: 0, R: R * 1.4, life: 4.5 });
   WORLD.shockFront(p, R * 0.5, 3 + Y * 0.08, 420, 3.2); ripple(p, R, 0.03, 420); quake(p, 2.5 + Y * 0.05);
   QUEUE.push({ t: 0.06, fn: () => WORLD.thermal(p, R * 0.95) });
-  WORLD.megaBlast(p, R, { speed: 420, power: 6 });
+  WORLD.megaBlast(p, R, { speed: 420, power: 6, inc: 0.6 }); /* the flash of this one does set the country alight */
   for (const v of S.vehicles) if (v.alive && !v.hidden && Math.hypot(v.pos.x - p.x, v.pos.z - p.z) < R * 0.9) QUEUE.push({ t: Math.hypot(v.pos.x - p.x, v.pos.z - p.z) / 420, fn: () => { if (v.alive) v.destroy(true); } });
   for (let i = 0; i < 200; i++) { rdir(_v); ADD.spawn({ x: p.x, y: p.y + Rf * 0.5, z: p.z, vx: _v.x * rr(60, 200) * Math.sqrt(Y), vy: Math.abs(_v.y) * rr(60, 180) * Math.sqrt(Y) + 30, vz: _v.z * rr(60, 200) * Math.sqrt(Y), life: rr(2.5, 6), s0: rr(3, 7) * Math.sqrt(Y), s1: 1, c0: [10, 6, 2, 1], c1: [3, 0.7, 0.1, 0], tile: 3, drag: 0.25, grav: 9.8 }); }
   sfxNuke(d, Y);
@@ -651,8 +659,21 @@ function digCrater(p, R, dk = 0.3, s = R / 3.2) { if (S.noCrater) { if (!S.noCra
   if (S.noDig === p) return; // a penetrating bomb leaves its own hole, not a bowl
   if (p.y - W.H(p.x, p.z) > 2.5 || (W.hasWater && W.H(p.x, p.z) < 0.2)) return;
   const c = MK.crater(p.x, p.z, R, R * dk * rr(0.85, 1.15), 1); if (!c) return;
+  craterThrow(p, R);
   for (let i = 0; i < Math.min(40, 6 + R * 3); i++) { rdir(_v); _v.y = Math.abs(_v.y) * 2 + 0.6; _v.normalize(); const sz = rr(0.08, 0.3) * Math.min(3, 0.6 + R * 0.15); WORLD.spawnDebris(new V3(p.x + _v.x * R * 0.4, W.H0(p.x, p.z) + 0.3, p.z + _v.z * R * 0.4), new V3(sz, sz * 0.7, sz), _v.clone().multiplyScalar(rr(6, 16) * Math.sqrt(Math.min(s, 6))), new V3(rr(-6, 6), rr(-6, 6), rr(-6, 6)), new THREE.Color(pick(soilAt(p).deb))); }
   if (S.mode === 'play') SVC.roadBlock(p.x, p.z, R, 'crater', c);
+}
+// What comes out of the hole: hundreds of crumbs of earth thrown up and out, which fall back in a second or two, and the dust —
+// a low surge that runs out over the ground all round, slows, hangs and settles (the crater's apron shows it lying there afterwards).
+function craterThrow(p, R) {
+  const d = camera.position.distanceTo(p); if (d > 2500) return; const so = soilAt(p), now = performance.now(); if (now - (S.clodT || 0) > 1000) { S.clodT = now; S.clodN = 0; }
+  const damp = S.wk === 'pioggia' || S.wk === 'temporale' || S.wk === 'neve' ? 0.35 : 1, k = (d < 350 ? 1 : d < 900 ? 0.5 : 0.2) * Math.min(1.4, Q.smoke / 11000) * (S.clodN > 1600 ? 0.25 : 1), g = W.H0(p.x, p.z), sq = Math.sqrt(Math.max(0.3, R));
+  const n = Math.round(clamp(70 + 110 * R, 90, 460) * k); S.clodN = (S.clodN || 0) + n;
+  const dark = [so.d0[0] * 0.5, so.d0[1] * 0.47, so.d0[2] * 0.44, 1], mid = [so.d0[0] * 0.72, so.d0[1] * 0.7, so.d0[2] * 0.66, 1];
+  for (let i = 0; i < n; i++) { const a = rr(0, 6.283), el = rr(0.45, 1.45), v = rr(4, 15) * sq * (rnd() < 0.15 ? 1.6 : 1), ch = Math.cos(el) * v, r0 = rr(0.2, 0.9) * R;
+    SMK.spawn({ x: p.x + Math.cos(a) * r0, y: g + 0.2, z: p.z + Math.sin(a) * r0, vx: Math.cos(a) * ch, vy: Math.sin(el) * v, vz: Math.sin(a) * ch, life: rr(1.2, 3.2), s0: rr(0.04, 0.16) * Math.min(2, 0.7 + R * 0.12), c0: i % 3 ? dark : mid, tile: 3, drag: 0.25, grav: 9.8, rot: 0, vrot: 0 }); }
+  const nd = Math.round(clamp(14 + 14 * R, 16, 90) * k * damp);
+  for (let i = 0; i < nd; i++) { const a = i / nd * 6.283 + rr(-0.2, 0.2), v = rr(5, 12) * sq; SMK.spawn({ x: p.x + Math.cos(a) * R * 0.8, y: g + rr(0.2, 0.7), z: p.z + Math.sin(a) * R * 0.8, vx: Math.cos(a) * v, vy: rr(0, 0.5), vz: Math.sin(a) * v, life: rr(5, 11), s0: 0.8 + 0.3 * R, s1: rr(1.6, 2.8) * (1 + R * 0.55), c0: [so.sk[0], so.sk[1], so.sk[2], 0.42], c1: [so.sk1[0], so.sk1[1], so.sk1[2], 0], tile: ri(0, 1), drag: 2.0, grav: 0.25, wind: 0.5 }); }
 }
 function exCluster(p) {
   const n = 36; toast('Grappolo aperto: 36 submunizioni', '');
@@ -864,7 +885,7 @@ function detonateWeapon(wp, p, kind = 'ground') {
   if (wp.fx === 'cluster') { exCluster(p); return; }
   if (wp.fx === 'thermo') exThermo(p, wp.power * 0.75); else exHE(p, wp.s, kind);
   if (wp.mush) QUEUE.push({ t: 0.2, fn: () => mushroom(p, { Rf: 40, R: 300, H: 430, tau: 12, ft: 0.35, col: [0.2, 0.17, 0.15], glowK: 1.4 }) });
-  WORLD.detonate(p, wp.R, wp.power);
+  WORLD.detonate(p, wp.R, wp.power, { inc: wp.fx === 'thermo' ? 0.5 : 0 }); if (wp.fx === 'thermo') WORLD.burnArea(p, Math.min(40, 5.5 * wp.power), 0.7);
   const kill = wp.R * (wp.fx === 'thermo' ? 1.1 : 0.9);
   for (const v of S.vehicles) if (v.alive && !v.hidden) { const dd = v.hullDist(p); if (v.d.naval) { if (dd < kill) QUEUE.push({ t: dd / 343, fn: () => { if (v.alive) v.destroy(false, (wp.power || 1) * 1.5 * (1 - dd / kill)); } }); continue; } if (dd < kill && (dd < kill * 0.6 || (v.type !== 'tank' && v.type !== 'apc'))) QUEUE.push({ t: dd / 343, fn: () => { if (v.alive) v.destroy(); } }); }
 }
@@ -1145,9 +1166,11 @@ function wallHit(p, B, wp, dir) {
     sfxGlass(camera.position.distanceTo(wp2));
   }
 }
+// how readily the country burns: parched in the dry lands, hardly at all in a green or snowy one, and not in the rain
+function fireCond() { MK.setDusty(S.wk === 'pioggia' || S.wk === 'temporale' ? 0.25 : S.wk === 'neve' ? 0.15 : S.wk === 'nebbia' ? 0.6 : 1); const th = (S.M && S.M.theme) || 'euro', k = S.wk, dry = ({ arab: 0.8, africa: 0.75, euro: 0.25, modern: 0.25, alpine: 0.2, siberia: 0.15 }[th] ?? 0.3) * (k === 'pioggia' || k === 'temporale' ? 0.3 : k === 'neve' ? 0.2 : k === 'nebbia' ? 0.7 : k === 'sabbia' ? 1.15 : 1), wet = k === 'pioggia' || k === 'temporale' || k === 'neve' ? 1 : k === 'nebbia' ? 0.4 : 0; WORLD.setFireCond(dry, wet); return dry; }
 function roundEffect(p, hit, wp) { // explosive and incendiary rounds
   if (wp.burst) { exHE(p, wp.burst, 'bld'); LIFE_M.blast(p, wp.burst * 4, wp.burst * 0.8); WORLD.blast(p, wp.burst * 3, { power: wp.burst * 0.5 }); }
-  if (wp.inc && hit && rnd() < 0.12 && (hit.k === 'bld' || hit.k === 'prop' || hit.k === 'veh')) WORLD.ignite(p.x, p.y, p.z, 0.45, rr(20, 60), hit.k === 'bld' && hit.b ? hit.b.ref : null);
+  if (wp.inc && hit && rnd() < (hit.k === 'bld' ? 0.015 : hit.k === 'veh' ? 0.1 : hit.k === 'prop' ? 0.06 : 0)) WORLD.ignite(p.x, p.y, p.z, 0.45, rr(20, 60), hit.k === 'bld' && hit.b ? hit.b.ref : null); /* an incendiary round lights fuel and tinder now and then; a wall, almost never */
   if (wp.inc) for (let i = 0; i < 3; i++) { rdir(_v); ADD.spawn({ x: p.x, y: p.y, z: p.z, vx: _v.x * 4, vy: Math.abs(_v.y) * 5, vz: _v.z * 4, life: rr(0.3, 0.7), s0: 0.3, s1: 0.05, c0: [9, 4, 1, 1], c1: [3, 0.6, 0.1, 0], tile: 3, grav: 6 }); }
 }
 function bulletImpact(p, hit, life, wp, dir) {
@@ -1608,9 +1631,9 @@ function buildForest(M, cam, group, roadDist) {
     const x = cam.x + gx + rr(-5.5, 5.5), z = cam.z + gz + rr(-5.5, 5.5), d = Math.hypot(x - cam.x, z - cam.z); if (d > R || (d < 150 && !tac)) continue; /* the post keeps a clear field of fire */
     const fa = FOREST.at(x, z); if (fa < 0.38) continue; // il margine del bosco si dirada: alberi sparsi dove la densità cala
     if (fa < 0.6 ? rr(0, 1) > (fa - 0.38) / 0.22 * 0.7 : (FOREST.at(x + 22, z) < 0.3 || FOREST.at(x - 22, z) < 0.3 || FOREST.at(x, z + 22) < 0.3 || FOREST.at(x, z - 22) < 0.3) && rr(0, 1) > 0.5) continue;
-    if (roadDist && roadDist(x, z) < 22) continue; const y = W.H(x, z); if (W.hasWater && y < 1.5) continue; if (W.grid.hit(x, y + 1, z, () => true)) continue;
+    if (roadDist && roadDist(x, z) < 22) continue; const y = W.H(x, z); if (W.hasWater && y < 1.5) continue; if (W.grid.hit(x, y + 1, z, () => true)) continue; if (onRoad(x, z, 2.2) || nearHouse(x, z, 3.5)) continue; // né sulle vie e sui viottoli, né addosso ai muri
     pts.push([x, y, z, d + rr(0, R * 0.5)]);
-    if (lvl !== 'bassa' && fa >= 0.6 && rr(0, 1) < 0.4) { const a = rr(0, 6.283), r = rr(3, 5.5), X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; pts.push([X, W.H(X, Z), Z, d + rr(0, R * 0.5) + 200, 1]); } } // sottobosco: alberi giovani tra i grandi
+    if (lvl !== 'bassa' && fa >= 0.6 && rr(0, 1) < 0.4) { const a = rr(0, 6.283), r = rr(3, 5.5), X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; if (!onRoad(X, Z, 1.6) && !nearHouse(X, Z, 2.5) && !W.grid.hit(X, W.H(X, Z) + 1, Z, () => true)) pts.push([X, W.H(X, Z), Z, d + rr(0, R * 0.5) + 200, 1]); } } // sottobosco: alberi giovani tra i grandi
   if (!pts.length) return;
   const MX = tac ? Math.round(MAX * 3.8) : Math.round(MAX * 1.3); if (pts.length > MX) { pts.sort((a, b) => a[3] - b[3]); pts.length = MX; } /* when there are too many, the far ones go first */
   // the wood is planted with the same trees as the fields, at their three levels of detail: tall forest trees, broadleaves at the edge, birches among them; firs up north and in the mountains
@@ -1717,7 +1740,7 @@ function loadMap(id) {
   const wk = S.mode === 'menu' ? 'sereno' : pickWeather(M); S.wk = wk; M.env = weatherEnv(base, wk); WINLIT.value = tod === 'notte' ? 1 : tod === 'tramonto' ? 0.55 : tod === 'alba' ? 0.3 : 0; LIFE.night = tod === 'notte' || tod === 'tramonto';
   { const th = M.theme || 'arab', r = { alpine: [0.47, 0.44, 0.4, 0.88], euro: [0.43, 0.4, 0.36, 0.8], siberia: [0.38, 0.38, 0.39, 0.85], modern: [0.42, 0.4, 0.38, 0.8], africa: [0.5, 0.36, 0.27, 0.45] }[th] || [0.56, 0.38, 0.28, 0.2]; ROCK.value.set(r[0], r[1], r[2], M.rock === false ? -1 : r[3]);
     const dc = { alpine: [0.43, 0.39, 0.33], euro: [0.41, 0.37, 0.31], siberia: [0.46, 0.44, 0.41], modern: [0.47, 0.44, 0.4], africa: [0.6, 0.42, 0.3] }[th] || [0.62, 0.54, 0.4]; VDUST.value.setRGB(dc[0], dc[1], dc[2]); }
-  applyEnv(M); setWeather(wk, MAP_WIND[M.id] ?? 3); S.weatherNow = wk; S.airPending = true; SAND.value = M.theme === 'arab' || ['oasi', 'notte', 'deserto'].includes(M.id) ? 1 : 0; S.devils = []; S.devilT = 5;
+  applyEnv(M); setWeather(wk, MAP_WIND[M.id] ?? 3); S.weatherNow = wk; fireCond(); S.airPending = true; SAND.value = M.theme === 'arab' || ['oasi', 'notte', 'deserto'].includes(M.id) ? 1 : 0; S.devils = []; S.devilT = 5;
   seed(101);
   const T = buildTerrain(M); const H0 = T.H; W.H0 = H0; W.deform = T.deform; W.paint = T.paint; W.paintFlush = T.flush; S.slides = []; W.H = (x, z) => H0(x, z) - MK.craterAt(x, z); W.groundY = M.groundY ? M.groundY.bind(M) : null; W.grid = new Grid(40);
   W.group = new THREE.Group(); W.group.add(T.mesh); W.tmesh = T.mesh;
@@ -1728,11 +1751,13 @@ function loadMap(id) {
   buildHorizon(M, W.H, W.group);
   WORLD.begin();
   const info = M.build(G); S.info = info; S.depot = G.depot; if (S.battle && S.mode !== 'menu') battleProps(info);
+  if (S.mode !== 'menu') { try { info.town = dressTown(info, M); } catch (e) { console.error('town', e); } } // the lots round the houses, and a way in to every one of them
   streetFurniture(info);
+  try { info.tidied = tidyWorld(info); } catch (e) { console.error('tidy', e); }
   WORLD.finalize(W.group); { const lk = (info.cam && info.cam.look) || info.cam || { x: 0, z: 0 }; WORLD.buildDetails(W.group, lk.x, lk.z); } indexWater();
   if (info.craters) for (const [x, z, R, D] of info.craters) if (!(W.hasWater && W.H0(x, z) < 0.5)) MK.crater(x, z, R, D, rr(0.4, 1));
   if (info.ruins) for (const [b, k] of info.ruins) WORLD.ruinBuilding(b, k);
-  if (info.streets) buildRoads(W.group, info.streets.filter((s) => s.pts && s.pts.length > 1));
+  if (info.streets) buildRoads(W.group, info.streets.concat(info.patches || []).filter((s) => s.pts && s.pts.length > 1));
   S.depots = G.depots || []; S.depotsDown = 0;
   if (info.plights && info.plights.length) streetGlow(info.plights, W.group);
   info.noPop = (info.targets || []).map((t) => ({ x: t.x, z: t.z, r: 200 })).concat((S.depots || []).map((d) => ({ x: d.x, z: d.z, r: d.r + 90 }))).concat(info.hq ? [{ x: info.hq.x, z: info.hq.z, r: Math.max(info.hq.w, info.hq.d) / 2 + 110 }] : []); // refineries, airfields, depots and the enemy HQ block are evacuated
@@ -2926,7 +2951,7 @@ function update(dt) {
   if (WEATHER.lightning > 0) { hemi.intensity = M.env.hemiInt * (1 + WEATHER.lightning * 5); sky.material.uniforms.uSunCol && 0; } else if (M && hemi.intensity !== M.env.hemiInt && !S.lightDirty) hemi.intensity = M.env.hemiInt;
   for (let i = S.quakes.length - 1; i >= 0; i--) { const q = S.quakes[i]; q.t -= gdt; if (q.t <= 0) { S.shake = Math.max(S.shake, q.a); S.quakes.splice(i, 1); } }
   cineLate();
-  WORLD.update(gdt); updateLights(CINE.on ? Math.max(gdt, dt * 0.8) : gdt); fireGlowUpdate(dt); updateBig(gdt); applyHaze(); /* in slow motion a flash still fades in a moment */
+  WORLD.update(gdt); updateLights(CINE.on ? Math.max(gdt, dt * 0.8) : gdt); fireGlowUpdate(dt); chimneySmoke(gdt); updateBig(gdt); applyHaze(); /* in slow motion a flash still fades in a moment */
   SHOCK.time.value = S.time;
   S.expo *= Math.exp(-dt * 1.4); if (M) renderer.toneMappingExposure = M.env.exposure * (CINE.on ? (CINE.st === 'impact' ? 1 - 0.78 * Math.exp(-CINE.ti * 2.6) : 1) : 1 + S.expo); ENG.ADDK.value = CINE.on && CINE.st === 'impact' ? 1 - 0.85 * Math.exp(-CINE.ti * 1.6) : 1; /* the fire itself too: its first instant would otherwise white out a long lens */ /* the film camera stops down for the flash instead of flaring white */
   cinema(dt);
@@ -2995,7 +3020,7 @@ function cinema(dt) {
   // shockwave distortion rings on screen
   const aspect = innerWidth / innerHeight; let k = 0;
   for (let i = S.waves.length - 1; i >= 0 && k < 4; i--) {
-    const w = S.waves[i], age = S.time - w.t0, r = age * w.speed; if (age > 4 || r > w.R * 4) { S.waves.splice(i, 1); continue; }
+    const w = S.waves[i], age = S.time - w.t0, r = age * w.speed + 1.1 * w.R * (1 - Math.exp(-age * w.speed * 2.727 / w.R)); if (age > 4 || r > w.R * 4) { S.waves.splice(i, 1); continue; }
     _sp.copy(w.p).project(camera); if (_sp.z > 1) continue;
     _sr.set(1, 0, 0).applyQuaternion(camera.quaternion).multiplyScalar(r).add(w.p).project(camera);
     const ru = Math.hypot((_sr.x - _sp.x) * 0.5 * aspect, (_sr.y - _sp.y) * 0.5);
@@ -3653,7 +3678,7 @@ function tacStart(again) {
     const th = (S.M && S.M.theme) || 'euro', wet = S.wk === 'pioggia' || S.wk === 'temporale' || S.wk === 'neve' || S.wk === 'nebbia';
     TC.dustK = wet ? 0 : ({ arab: 1, africa: 0.9, siberia: 0.45, euro: 0.3, alpine: 0.2, modern: 0.15 }[th] ?? 0.35) * (S.wk === 'sabbia' ? 1.2 : 1); TC.dry = th === 'arab' || th === 'africa';
     TC.dustC = { arab: [0.76, 0.66, 0.5], africa: [0.7, 0.5, 0.36], siberia: [0.62, 0.58, 0.5] }[th] || [0.58, 0.53, 0.44];
-    TC.S.env = { night: S.tod === 'notte', dusk: S.tod === 'tramonto' || S.tod === 'alba', fog: { sereno: 1, nuvoloso: 0.95, pioggia: 0.75, temporale: 0.6, nebbia: 0.42, sabbia: 0.5, neve: 0.62 }[S.wk] || 1, dust: TC.dustK };
+    TC.S.env = { night: S.tod === 'notte', dusk: S.tod === 'tramonto' || S.tod === 'alba', fog: { sereno: 1, nuvoloso: 0.95, pioggia: 0.75, temporale: 0.6, nebbia: 0.42, sabbia: 0.5, neve: 0.62 }[S.wk] || 1, dust: TC.dustK, dry: fireCond() };
     TC.bmap = new Map(); for (const b of TC.S.blds) if (b.ref) TC.bmap.set(b.ref, b);
     TC.ai = new TG.AI(TC.S, 1); TC.ai.deploy();
     showLoad(false);
@@ -3887,6 +3912,12 @@ function tacSecondary(e) {
 // Le carcasse bruciano e fumano per minuti: colonna nera e fitta all'inizio, poi sempre più grigia e sottile. Da lontano meno sbuffi, più larghi.
 // fires light what is around them: the lamps the engine keeps for this go to the fires that weigh most on the picture
 const _fgl = []; let fgT = 0;
+// Life round the houses: a thread of smoke from some of the chimneys, as long as the house stands. Only near the observer.
+function chimneySmoke(dt) {
+  const L = S.info && S.info.smokes; if (!L || !L.length || S.paused) return; if ((S.chT = (S.chT || 0) - dt) > 0) return; S.chT = 0.4; const c = camera.position; let n = 0;
+  for (let k = 0; k < 40 && n < 14; k++) { const p = L[(S.chI = ((S.chI || 0) + 1) % L.length)]; if (p.st >= 2 || !p.parent || p.parent.st !== 'intact') continue; const dx = p.x - c.x, dz = p.z - c.z; if (dx * dx + dz * dz > 420 * 420) continue; n++;
+    SMK.spawn({ x: p.x, y: p.y + 1.75 * p.sy, z: p.z, vx: rr(-0.15, 0.15), vy: rr(0.7, 1.3), vz: rr(-0.15, 0.15), life: rr(5, 9), s0: 0.35, s1: rr(2.2, 3.6), c0: [0.62, 0.62, 0.62, 0.3], c1: [0.72, 0.72, 0.72, 0], tile: ri(0, 1), drag: 0.25, wind: 1 }); }
+}
 function fireGlowUpdate(dt) {
   if (!ENG.fireLights.length) return;
   if ((fgT -= dt) <= 0) { fgT = 0.3; _fgl.length = 0; const cp = camera.position;
@@ -3911,7 +3942,14 @@ function tacAblaze(V, u, v, vis, dt) {
   if (d < 400 && rnd() < 0.05) sfxPop(d);
 }
 // L'onda d'urto di uno scoppio vicino fa sobbalzare i mezzi.
-function tacShock(p, r) { for (const V of TC.views.values()) { const v = V.veh || V.truck; if (!v) continue; const dx = v.pos.x - p.x, dz = v.pos.z - p.z, d = Math.hypot(dx, dz); if (d > r * 1.5 + 4 || d < 0.1) continue; const k = clamp((r / 60) * (1.3 - d / (r * 1.5 + 4)), 0, 1) * (v.type === 'tank' ? 0.5 : 1), h = v.heading || 0; V.rk = { t: 0, x: -(dx * Math.sin(h) + dz * Math.cos(h)) / d * 0.13 * k, z: (dx * Math.cos(h) - dz * Math.sin(h)) / d * -0.17 * k }; } }
+// Lo scoppio vicino a un mezzo: prima arrivano le schegge (scintille sulla fiancata che guarda lo scoppio), poi l'onda, che lo fa dondolare
+// sulle sospensioni e gli scuote di dosso la polvere. L'onda parte molto più veloce del suono e rallenta: più lontano è il mezzo, più tardi lo tocca.
+function tacShock(p, r) { const Rw = Math.max(1.5, r * 0.3), q = _tfc; for (const V of TC.views.values()) { const v = V.veh || V.truck; if (!v || !v.pos) continue; const dx = v.pos.x - p.x, dz = v.pos.z - p.z, d = Math.hypot(dx, dz); if (d > r * 1.5 + 4 || d < 0.1) continue;
+    const k = clamp((r / 60) * (1.3 - d / (r * 1.5 + 4)), 0, 1) * (v.type === 'tank' ? 0.5 : 1), h = v.heading || 0, t = Math.max(0.01, (d - 2.2 * Rw * (1 - Math.exp(-d / (2 * Rw)))) / 343), near = camera.position.distanceToSquared(v.pos) < 900 * 900;
+    if (near && d < r * 0.9 && d > 2) { const n = Math.round(clamp(8 * (1 - d / r), 1, 7)); for (let i = 0; i < n; i++) { q.set(v.pos.x - dx / d * rr(1, 1.6) + rr(-1.4, 1.4) * dz / d, v.pos.y + rr(0.5, 2.1), v.pos.z - dz / d * rr(1, 1.6) - rr(-1.4, 1.4) * dx / d); sparks(q, 3); if (i % 2 === 0) puff(q, [0.3, 0.29, 0.27, 0.4], 0.5); } }
+    QUEUE.push({ t, fn: () => { if (!v.pos || !v.obj) return; if (k > 0.01) V.rk = { t: 0, x: -(dx * Math.sin(h) + dz * Math.cos(h)) / d * 0.13 * k, z: (dx * Math.cos(h) - dz * Math.sin(h)) / d * -0.17 * k };
+      if (!near) return; const c = TC.dustC || [0.58, 0.53, 0.44], a = 0.16 + 0.34 * (TC.dustK || 0), n = Math.round(clamp(3 + 9 * k + 4 * (1 - d / (r * 1.5 + 4)), 3, 12));
+      for (let i = 0; i < n; i++) SMK.spawn({ x: v.pos.x + rr(-1.6, 1.6), y: v.pos.y + rr(0.5, 2.3), z: v.pos.z + rr(-2.6, 2.6), vx: dx / d * rr(0.6, 2.4), vy: rr(0.2, 1.1), vz: dz / d * rr(0.6, 2.4), life: rr(1.4, 3.2), s0: 0.5, s1: rr(1.8, 3.4), c0: [c[0], c[1], c[2], a], c1: [c[0], c[1], c[2], 0], tile: ri(0, 1), drag: 1.2, wind: 0.8 }); } }); } }
 function tacRock(V, v, dt) { const r = V.rk; if (!r) return; r.t += dt; const q = Math.exp(-r.t * 3.2) * Math.cos(r.t * 11); v.obj.rotation.x += r.x * q; v.obj.rotation.z += r.z * q; if (r.t > 1.6) V.rk = null; }
 
 // ---------- le impronte: cingoli e pneumatici restano nel terreno ----------
@@ -4065,6 +4103,12 @@ function tacHitFx(f, p, d) {
     return; }
   if (e && e.tr && e.tr.lvl > 1) { const so = soilAt(p); p.y += 0.4; tacDirt(p, dir, f.lite ? 0.5 : 1.1, so); return; } // la terra del parapetto
   const so = soilAt(p); for (let i = 0; i < (f.lite ? 2 : 3); i++) { const q = _tfc.set(p.x + rr(-2.5, 2.5), p.y + 0.15, p.z + rr(-2.5, 2.5)); puff(q, [so.sk[0], so.sk[1], so.sk[2], 0.55], f.wk === 'mg' ? 0.5 : 0.9); }
+  if (e && e.d.kind === 'inf' && d < 700) { // uomini allo scoperto: lo sbuffo di polvere dalla stoffa dove il colpo arriva, la terra che schizza dietro, e ogni tanto un pezzo di equipaggiamento che vola via
+    const heavy = f.wk === 'gun' || f.wk === 'msl' || f.wk === 'rkt', n = heavy ? 3 : f.wk === 'auto' ? 2 : 1;
+    for (let i = 0; i < n; i++) { const q = _tfc.set(p.x + rr(-2.2, 2.2), p.y + rr(0.8, 1.4), p.z + rr(-2.2, 2.2));
+      for (let j = 0; j < 3; j++) SMK.spawn({ x: q.x, y: q.y, z: q.z, vx: dir.x * rr(0.5, 2.5) + rr(-0.5, 0.5), vy: rr(0.1, 0.9), vz: dir.z * rr(0.5, 2.5) + rr(-0.5, 0.5), life: rr(0.5, 1.1), s0: 0.12, s1: rr(0.5, 0.9), c0: [0.5, 0.48, 0.4, 0.5], c1: [0.5, 0.48, 0.4, 0], tile: ri(0, 1), drag: 2 });
+      const g = _tfa.set(q.x + dir.x * rr(1.5, 4), 0, q.z + dir.z * rr(1.5, 4)); g.y = W.H(g.x, g.z) + 0.1; tacDirt(g, dir, 0.35, so);
+      if (rnd() < (heavy ? 0.7 : 0.22)) WORLD.spawnDebris(q.clone(), new V3(rr(0.06, 0.13), rr(0.04, 0.09), rr(0.08, 0.15)), new V3(dir.x * rr(1, 5) + rr(-1.5, 1.5), rr(2, 5.5), dir.z * rr(1, 5) + rr(-1.5, 1.5)), new V3(rr(-14, 14), rr(-14, 14), rr(-14, 14)), new THREE.Color(pick([0x3c4232, 0x4a4a3a, 0x2e3028, 0x5a5440])), { life: rr(20, 40) }); } }
 }
 // Colpo mancato: si segue la linea di tiro e si guarda che cosa incontra davvero. Un muro (breccia o fori), un albero o uno steccato (schegge, e va giù),
 // l'acqua (uno spruzzo), il terreno (zolle, un solco, a volte il rimbalzo). Le raffiche battono il terreno in fila.
@@ -4101,7 +4145,7 @@ function tacFx() {
       const wet = W.hasWater && W.H(p.x, p.z) < 0.3 && !roof; if (wet) p.y = 0.3;
       if (!(p.x === p.x && p.y === p.y && p.z === p.z && s === s)) { window.__nan = { f: Object.assign({}, f), roof, p: p.toArray(), s }; S.tacNoLife = false; TC.simFx = false; continue; }
       exHE(p, s, roof ? 'bld' : wet ? 'water' : 'ground'); if (roof && d < 2500) for (let i = 0; i < Math.min(14, 4 + 5 * s); i++) { rdir(_v); WORLD.spawnDebris(new V3(p.x + _v.x, p.y + 0.4, p.z + _v.z), new V3(rr(0.2, 0.6), rr(0.1, 0.3), rr(0.2, 0.6)), new V3(_v.x * rr(4, 14), rr(4, 12), _v.z * rr(4, 14)), new V3(rr(-8, 8), rr(-8, 8), rr(-8, 8)), new THREE.Color(pick([0x9a4a36, 0x8a8478, 0xb0a898, 0x6a4a3a])), { trail: rnd() < 0.3 }); } // tegole e calcinacci
-      if (f.r >= 14) tacShock(p, f.r);
+      if (f.r >= 7 && f.wk !== 'mine') tacShock(p, f.r);
       if (f.r >= 36) WORLD.blast(p, f.r * 0.32, { power: f.r / 42 }); else if (f.r >= 18) WORLD.blast(p, 3 + f.r * 0.12, { power: 0.6 }); else if (f.r >= 7 && f.wk !== 'mine') WORLD.blast(p, 2.2, { power: 0.35 });
       S.tacNoLife = false; TC.simFx = false; if (d < 6000) sfxBoom(d, f.r >= 55, Math.min(2, f.r / 30));
     } else if (f.k === 'hit') tacHitFx(f, p, d);
@@ -4373,7 +4417,7 @@ function tacBurn(b) {
   for (let i = 0; i < n * 5; i++) { const a = rr(0, 6.283), r = Math.sqrt(rnd()) * b.r, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r, y = W.H(x, z);
     QUEUE.push({ t: rr(0, 0.5), fn: () => { if (!TC) return; ADD.spawn({ x, y: y + 1.5, z, vx: rr(-3, 3), vy: rr(6, 16), vz: rr(-3, 3), life: rr(0.7, 1.5), s0: rr(4, 7), s1: rr(9, 15), c0: [9, 4.2, 1, 1], c1: [1.2, 0.25, 0.04, 0], tile: 3 });
       SMK.spawn({ x, y: y + 4, z, vx: rr(-1, 1), vy: rr(5, 10), vz: rr(-1, 1), life: rr(8, 14), s0: 5, s1: rr(16, 28), c0: [0.04, 0.038, 0.035, 0.8], c1: [0.14, 0.135, 0.13, 0], tile: ri(0, 1), drag: 0.4, wind: 1.2 }); } }); }
-  flashLight(p.clone().setY(p.y + 6), 1200); if (d < 9000) QUEUE.push({ t: d / 340, fn: () => sfxBoom(d, true, 1.1) });
+  flashLight(p.clone().setY(p.y + 6), 1200); if (d < 9000) QUEUE.push({ t: d / 340, fn: () => sfxBoom(d, true, 1.1) }); WORLD.burnArea(p, b.r, 1);
   if ((TC.nIgn = (TC.nIgn || 0)) < 70) for (let i = 0; i < n; i++) { const a = i / n * 6.283 + rr(-0.3, 0.3), r = b.r * (i ? rr(0.35, 0.9) : 0), x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r; TC.nIgn++; WORLD.ignite(x, W.H(x, z) + 0.4, z, rr(0.9, 1.5), b.dur * rr(0.7, 1.05), null); QUEUE.push({ t: b.dur, fn: () => { if (TC) TC.nIgn--; } }); }
 }
 // le trincee nascoste da un dosso non devono vedersi attraverso il terreno (dal mirino, raso terra)
@@ -4428,7 +4472,7 @@ function tacInfo(u) {
   const where = u.inb ? ` · nell’edificio (${u.inb.fl} piani)` : u.tr ? ` · in ${u.tr.lvl > 1 ? 'trincea' : 'buca'}` : u.dig ? ' · scava' : u.ride ? ' · sul camion' : '';
   const em = TG.envMul(TC.S, u) * TG.floorVis(u), km = (m) => (m >= 1000 ? (m / 1000).toFixed(1).replace('.', ',') + ' km' : Math.round(m / 10) * 10 + ' m');
   const ek = em * (u.optk ? 0.5 : 1) * (u.mv ? 0.8 : 1); // le stesse regole della simulazione: ottiche rotte dimezzano, chi si muove vede un quinto in meno
-  const vis = d.kind === 'air' && !d.opt ? '' : `<br>Vede carri allo scoperto a ${km(d.opt * 0.9 * ek)}, fanteria a ${km(d.opt * 0.35 * ek)}, elicotteri a ${km(d.airVis || d.opt * 1.6 * TG.envMul(TC.S, u))}${d.th ? ' · visore termico' : ''}${d.optics ? ' · scova chi si nasconde' : ''}${u.mv ? ' · in movimento vede meno' : ''}`;
+  const vis = d.kind === 'air' && !d.opt ? '' : `<br>Vede carri allo scoperto a ${km(Math.min(4500, TG.sizeR({ d: { sig: 0.9 } }) * TG.seeK(u) * em * (u.mv ? 0.8 : 1)))}, fanteria a ${km(TG.sizeR({ d: { sig: 0.35 } }) * TG.seeK(u) * em * (u.mv ? 0.8 : 1))}, elicotteri a ${km(d.airVis || 4200 * TG.seeK(u) * TG.envMul(TC.S, u))}${d.th ? ' · visore termico' : ''}${d.optics ? ' · scova chi si nasconde' : ''}${u.mv ? ' · in movimento vede meno' : ''}`;
   const S2 = TC.S, I = d.icpt; let ex = '';
   if (d.radar) ex = `<br>Radar ${u.still >= 6 ? 'acceso' : u.mv ? 'spento (in movimento)' : 'in accensione'} · copre tutta la mappa · postazioni localizzate: ${S2.locs[u.side].length}`;
   if (I) ex += `<br>Intercetta: ${Object.keys(TG.ICPT).filter((k) => I[k]).map((k) => `${TG.ICPT[k]} ${Math.round(I[k] * 100)}%`).join(', ')} · difende ${km(I.prot)} attorno${I.iam ? ` · colpi ${u.iam}/${I.iam}` : ''}${u.ik ? ' · abbattuti ' + u.ik : ''}${S2.radOn && S2.radOn[u.side] ? ' · avvisata dal radar' : ''}`;
@@ -4528,6 +4572,7 @@ function tacIcons() {
   for (const u of S2.units) {
     u._sx = -1e4; if (!u.alive || u.d.jet || !vis || u === own) continue; const mine = u.side === me; let x = u.x, y = u.y, ghost = false;
     if (!mine && !u.spotted) { if (!u.ghost || S2.t - u.ghost.t > 40) continue; x = u.ghost.x; y = u.ghost.y; ghost = true; }
+    else if (!mine && own && !(u.eye > S2.t - 1.2)) ghost = true; // alla guida: pieno ciò che si vede con i propri occhi, sbiadito ciò che segnalano gli altri
     tW(x, y, _tpr); _tpr.y += u.d.kind === 'air' ? 50 : u.d.kind === 'veh' ? 6 : 4; _tpr.project(camera); if (_tpr.z > 1) continue;
     const sx = (_tpr.x * 0.5 + 0.5) * Wd, sy = (-_tpr.y * 0.5 + 0.5) * Hd; if (sx < -40 || sy < -40 || sx > Wd + 40 || sy > Hd + 40) continue; u._sx = sx; u._sy = sy;
     const el = mk('u' + u.id, 'tu'), sel = TC.sel.has(u), k = `${u.side}${ghost}${sel}${u.st}${Math.ceil(u.hp)}${!!u.inb}${!!u.tr}${u.type}`;
@@ -4543,7 +4588,7 @@ function tacIcons() {
       q._id = q._id || ++TC.lid || (TC.lid = 1); pin('m' + q._id, q.x1, q.y1, 'twarn ' + (mine ? 's0' : 's1'), `${mine ? '◎' : '⚠'} ${TG.ICPT[q.k]} <b>${left} s</b>`, left); }
   }
   S2.zones.forEach((z, i) => {
-    tW(z.x, z.y, _tpr); _tpr.y += 30; _tpr.project(camera); if (_tpr.z > 1 || !vis) return; const sx = (_tpr.x * 0.5 + 0.5) * Wd, sy = (-_tpr.y * 0.5 + 0.5) * Hd; if (sx < -80 || sx > Wd + 80 || sy < -40 || sy > Hd + 40) return;
+    tW(z.x, z.y, _tpr); _tpr.y += 30; _tpr.project(camera); if (_tpr.z > 1 || !vis || own) return; /* alla guida e al mirino i capisaldi stanno sulla mappa piccola, non davanti agli occhi */ const sx = (_tpr.x * 0.5 + 0.5) * Wd, sy = (-_tpr.y * 0.5 + 0.5) * Hd; if (sx < -80 || sx > Wd + 80 || sy < -40 || sy > Hd + 40) return;
     const el = mk('z' + i, 'tzl'), k = `${z.own}${z.cont}${Math.round(z.prog * 10)}${z.cs}`;
     if (el._k !== k) { el._k = k; const c = z.own < 0 ? '#e8e4d0' : TCOL[z.own]; el.innerHTML = `<b style="color:${c}">${z.name}</b> ${'★'.repeat(z.val)}${z.prog > 0 && z.prog < 1 ? `<i style="width:${Math.round(z.prog * 100)}%;background:${z.cs >= 0 ? TCOL[z.cs] : '#ccc'}"></i>` : ''}${z.cont ? ' ⚔' : ''}`; }
     el.style.transform = `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px)`;
@@ -4644,6 +4689,56 @@ function tacArm() { // le armi che può usare adesso: niente sul camion, niente 
   document.body.classList.toggle('noarm', !sc.keys.length); if (S.zoom && !sc.keys.length) setZoom(false); renderWeapons();
 }
 function tacTP() { return !!(TC && TC.scope && !TC.scope.arty && !S.zoom); }
+// Alla guida o al mirino si guarda con i propri occhi. Un nemico che sta nel campo inquadrato, a una distanza a cui una cosa di quella taglia
+// si distingue (riparo, movimento, vampa, tempo e notte contano come nella simulazione; l'ingrandimento del mirino aiuta), e senza niente
+// davanti — il terreno vero, i muri veri, il bosco, il fumo — si vede: compare, e la pedina lo segnala a tutti. Finché resta in vista.
+function tacEyeClear(a, b, d) {
+  const M = TC.M, n = Math.min(480, Math.max(6, Math.ceil(d / 5))), st = d / n, vd = M.vd, vh = M.vh; let veg = 0;
+  for (const k of TC.S.smokes) { const kp = tW(k.x, k.y, _tfe), ex = b.x - a.x, ez = b.z - a.z, t = clamp(((kp.x - a.x) * ex + (kp.z - a.z) * ez) / (ex * ex + ez * ez || 1), 0, 1), px = a.x + ex * t - kp.x, pz = a.z + ez * t - kp.z; if (px * px + pz * pz < k.r * k.r * 0.7) return false; }
+  for (let i = 1; i < n; i++) { const t = i / n, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t, g = W.H(x, z), de = Math.min(i, n - i) * st;
+    if (y < g - 0.15) return false;                                   // il terreno
+    if (de > 5 && WORLD.hitWorld(x, y, z)) return false;              // un muro, un tronco, un mezzo fermo
+    if (vd && de > 12) { const k = M.idx(clamp(x - M.X0, 0, TG.W - 1), clamp(z - M.Z0, 0, TG.H - 1)), v = vd[k]; if (v && y < g + (vh ? vh[k] : 12) && (veg += st * v / 255) > 18) return false; } } // il fogliame: una ventina di metri di bosco fitto chiudono la vista
+  return true;
+}
+function tacEye(dt) {
+  const sc = TC.scope; if (!sc || sc.arty || !sc.u.alive || TC.S.phase !== 'battle') return; if ((TC.eyeT = (TC.eyeT || 0) - dt) > 0) return; TC.eyeT = 0.25;
+  const S2 = TC.S, u = sc.u, me = TC.me, cam = camera.position, fwd = camera.getWorldDirection(_tfd), mag = Math.max(1, baseFov() / camera.fov), half = camera.fov * Math.PI / 360, cosF = Math.cos(Math.atan(Math.tan(half) * Math.hypot(1, camera.aspect)) + 0.06), zk = Math.min(2.2, Math.pow(mag, 0.55));
+  for (const e of S2.units) { if (!e.alive || e.side === me || e.d.jet || e.ride && !e.ride.alive) continue;
+    const p = tW(e.x, e.y, _tp); p.y += e.d.kind === 'air' ? (e.d.ht || 40) : e.inb ? 1.7 + ((e.inb.fl || 1) - 1) * 3.1 : e.d.kind === 'veh' ? Math.max(1.8, (e.d.ht || 2.4) - 0.3) : e.tr ? 0.9 : 1.55; // si guarda alla sommità: la torretta, le teste
+    const dx = p.x - cam.x, dy = p.y - cam.y, dz = p.z - cam.z, d = Math.hypot(dx, dy, dz); if (d < 1 || (dx * fwd.x + dy * fwd.y + dz * fwd.z) / d < cosF) continue;
+    const R = e.d.kind === 'air' ? 4200 * TG.seeK(u) * TG.envMul(S2, u) * zk : Math.min(5200, TG.sightRange(S2, u, e) * zk); if (d > R) continue;
+    if (!tacEyeClear(cam, p, d)) continue;
+    e.det = Math.max(e.det || 0, 1.2); if (!e.spotted) { e.spotted = true; e.ghost = null; } e.eye = S2.t; }
+}
+// La mappa piccola in alto, alla guida e al mirino: tutto il campo con il proprio lato in basso, come nella vista del comando — acqua, boschi,
+// paesi, strade — i capisaldi con il colore di chi li tiene, i propri, i nemici in vista, e una freccia con il cono di ciò che si sta guardando.
+function tacMiniBg() {
+  const M = TC.M, gw = M.gw, gh = M.gh, k = 2, w = Math.ceil(gh / k), h = Math.ceil(gw / k), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'), im = g.createImageData(w, h), D = im.data, me = TC.me, th = (S.M && S.M.theme) || 'euro', snow = S.wk === 'neve';
+  const open = snow ? [206, 212, 216] : TC.dry ? [178, 160, 116] : th === 'siberia' ? [146, 152, 128] : [116, 142, 82], wood = snow ? [86, 110, 96] : TC.dry ? [104, 118, 62] : [48, 92, 50];
+  const COL = [open, wood, [156, 146, 126], [58, 112, 160], [226, 218, 198], [226, 218, 198], [88, 80, 74], [128, 118, 104], open, open], PR = [0, 2, 1, 3, 5, 5, 6, 4, 0, 0];
+  for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) { const cy = (me ? w - 1 - px : px) * k, cx = (me ? py : h - 1 - py) * k; let best = 0, pr = -1;
+    for (let b = 0; b < k; b++) for (let a = 0; a < k; a++) { const t = M.terr[Math.min(gh - 1, cy + b) * gw + Math.min(gw - 1, cx + a)], q = PR[t] || 0; if (q > pr) { pr = q; best = t; } }
+    const i0 = Math.min(gh - 1, cy) * gw + Math.min(gw - 1, cx), hA = M.hc[Math.min(gh - 1, cy) * gw + Math.min(gw - 1, cx + 3)], hB = M.hc[Math.min(gh - 1, cy) * gw + Math.max(0, cx - 3)], sh = best === 3 ? 1 : clamp(1 + (hA - hB) * (me ? -0.012 : 0.012), 0.72, 1.22), C = COL[best] || open, o = (py * w + px) * 4;
+    D[o] = Math.min(255, C[0] * sh); D[o + 1] = Math.min(255, C[1] * sh); D[o + 2] = Math.min(255, C[2] * sh); D[o + 3] = 255; }
+  g.putImageData(im, 0, 0); return c;
+}
+function tacMini(dt) {
+  let cv = tq('#tmini'); if (!TC.scope) return; if ((TC.miniT = (TC.miniT || 0) - dt) > 0) return; TC.miniT = 0.2;
+  if (!cv) { cv = document.createElement('canvas'); cv.id = 'tmini'; cv.setAttribute('aria-label', 'Mappa del campo'); tq('#tfeed').parentNode.appendChild(cv); }
+  const M = TC.M, S2 = TC.S, me = TC.me; if (TC.miniBg === undefined || TC.miniFor !== M || TC.miniLv !== (S2.lv || 0) && (TC.miniBgT = (TC.miniBgT || 0) + 1) % 25 === 0) { TC.miniBg = tacMiniBg(); TC.miniFor = M; TC.miniLv = S2.lv || 0; cv.width = 240; cv.height = Math.round(240 * TG.W / TG.H); }
+  const g = cv.getContext('2d'), w = cv.width, h = cv.height, kx = w / TG.H, ky = h / TG.W, X = (x, y) => (me ? TG.H - y : y) * kx, Y = (x, y) => (me ? x : TG.W - x) * ky;
+  g.imageSmoothingEnabled = true; g.drawImage(TC.miniBg, 0, 0, w, h);
+  for (const z of S2.zones) { const c = z.own < 0 ? '#f2ecd2' : TCOL[z.own]; g.beginPath(); g.arc(X(z.x, z.y), Y(z.x, z.y), Math.max(5, z.r * kx), 0, 6.2832); g.fillStyle = z.own < 0 ? 'rgba(242,236,210,0.16)' : z.own === me ? 'rgba(90,168,255,0.28)' : 'rgba(255,106,74,0.28)'; g.fill(); g.lineWidth = z.cont ? 3 : 2; g.strokeStyle = z.cont && Math.floor(S.time * 3) % 2 ? '#ffd24a' : c; g.stroke(); }
+  for (const u of S2.units) { if (!u.alive || u.d.jet || u === TC.scope.u) continue; const mine = u.side === me; let x = u.x, y = u.y;
+    if (!mine && !u.spotted) { if (!u.ghost || S2.t - u.ghost.t > 40) continue; x = u.ghost.x; y = u.ghost.y; g.strokeStyle = '#ff8a6a'; g.lineWidth = 1.5; g.strokeRect(X(x, y) - 2.5, Y(x, y) - 2.5, 5, 5); continue; }
+    g.fillStyle = mine ? '#8cc4ff' : '#ff5a3a'; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.lineWidth = 1; const px = X(x, y), py = Y(x, y), r = u.d.kind === 'inf' ? 2.6 : 3.4;
+    g.beginPath(); if (u.d.kind === 'inf') g.arc(px, py, r, 0, 6.2832); else g.rect(px - r, py - r, r * 2, r * 2); g.fill(); g.stroke(); }
+  { const u = TC.scope.u, px = X(u.x, u.y), py = Y(u.x, u.y), f = camera.getWorldDirection(_tfd), sg = me ? -1 : 1, vx = f.z * sg, vy = -f.x * sg, L = Math.hypot(vx, vy) || 1, ax = vx / L, ay = vy / L, a0 = Math.atan2(ay, ax), hf = Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect);
+    g.beginPath(); g.moveTo(px, py); g.arc(px, py, 78, a0 - hf, a0 + hf); g.closePath(); g.fillStyle = 'rgba(255,255,255,0.3)'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = 'rgba(255,255,255,0.7)'; g.stroke();
+    g.beginPath(); g.moveTo(px + ax * 17, py + ay * 17); g.lineTo(px - ax * 10 - ay * 10, py - ay * 10 + ax * 10); g.lineTo(px - ax * 4, py - ay * 4); g.lineTo(px - ax * 10 + ay * 10, py - ay * 10 - ax * 10); g.closePath(); g.fillStyle = '#ffe14a'; g.fill(); g.lineWidth = 2.4; g.strokeStyle = '#10141a'; g.stroke(); }
+}
 function tacOwn(fn) { // il proprio mezzo e i propri uomini non fermano né la vista né i colpi di chi li guida
   const V = TC.views.get(TC.scope.u.id), hid = []; if (V) for (const o of [V.veh, V.truck, ...(V.men || [])]) if (o && !o.hidden) { o.hidden = true; hid.push(o); } try { return fn(); } finally { for (const o of hid) o.hidden = false; } }
 function tacTpBase(out) { const sc = TC.scope, u = sc.u, V = TC.views.get(u.id); if (V && V.air) return out.copy(V.air.p); const v = V && (V.veh || V.truck); if (v) return out.copy(v.pos); return tW(u.x, u.y, out); }
@@ -4739,6 +4834,8 @@ function tacUpdate(dt) {
   for (const f of TC.feed) f.life -= dt; if (TC.feed.length && TC.feed[0].life <= 0) { TC.feed = TC.feed.filter((f) => f.life > 0); tacFeedRender(); }
   if ((TC.hudT -= dt) <= 0) { TC.hudT = 0.25; tacHud(); }
   tacBar(); const ic = !TC.scope || TC.scope.arty || tacTP(); tq('#tlay').style.visibility = ic ? '' : 'hidden'; if (ic) tacIcons();
+  { const hide = !!(TC.scope && !TC.scope.arty); if (TC.zm && TC.zmHide !== hide) { TC.zmHide = hide; for (const ln of TC.zm) ln.visible = !hide; } }
+  tacEye(dt); tacMini(dt);
   if ((TC.visT = (TC.visT || 0) - dt) <= 0) { TC.visT = 0.5; tacVisRing(); }
   tacPathLines(dt);
   if (tacAimMode()) { mapUI.hidden = false; tacAimUI(); if ((TC.ringT = (TC.ringT || 0) - dt) <= 0) { TC.ringT = 1; tacRings(); } } else if (!TC.scope && !mapUI.hidden) { mapUI.hidden = true; mapSvg._k = ''; mapInfo._t = ''; }
@@ -4844,7 +4941,7 @@ function tacVisRing() {
   const one = TC.sel.size === 1 && !TC.scope && !tacAimMode() ? [...TC.sel][0] : null, u = one && one.alive && one.d.opt ? one : null;
   if (!u) { if (TC.vring) { W.group.remove(TC.vring); TC.vring = null; } return; }
   // lo stesso conto della simulazione per un carro fermo allo scoperto: ottiche (dimezzate se rotte), tempo, piano dell'edificio, movimento, e la quota: verso il basso si vede più lontano, verso l'alto meno
-  const R0 = u.d.opt * (u.optk ? 0.5 : 1) * 0.9 * TG.envMul(TC.S, u) * TG.floorVis(u) * (u.mv ? 0.8 : 1), R = R0 * 1.3, pts = [], N = 96, eh = TG.eyeH(u), M = TC.M, h0 = M.hc[M.idx(clamp(u.x, 0, TG.W - 1), clamp(u.y, 0, TG.H - 1))] + eh;
+  const R0 = Math.min(4500, TG.sizeR({ d: { sig: 0.9 } }) * TG.seeK(u) * TG.envMul(TC.S, u) * TG.floorVis(u) * (u.mv ? 0.8 : 1)), R = R0 * 1.3, pts = [], N = 96, eh = TG.eyeH(u), M = TC.M, h0 = M.hc[M.idx(clamp(u.x, 0, TG.W - 1), clamp(u.y, 0, TG.H - 1))] + eh;
   for (let i = 0; i <= N; i++) { const a = i / N * 6.283, ca = Math.cos(a), sa = Math.sin(a); let r = R;
     for (let t = 60; t <= R; t += Math.max(40, R / 30)) { const x = u.x + ca * t, y = u.y + sa * t; if (x < 0 || y < 0 || x > TG.W - 1 || y > TG.H - 1) { r = t; break; } if (t > R0 * clamp(1 + (h0 - M.hc[M.idx(x, y)] - 3) / 130, 0.88, 1.3)) { r = t; break; } if (!TG.los(TC.S, u.x, u.y, x, y, eh, 2.4)) { r = t; break; } }
     const q = tW(clamp(u.x + ca * r, 0, TG.W), clamp(u.y + sa * r, 0, TG.H)); pts.push(new V3(q.x, q.y + 3, q.z)); }

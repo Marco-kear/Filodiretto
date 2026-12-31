@@ -382,7 +382,7 @@ export function build(info, opts = {}) {
   const g = new THREE.Group(); LIFE.group = g; scene.add(g);
   const k = Q.ultra ? 1.4 : Q.hi ? 1 : Q.level === 'media' ? 0.5 : 0.18;
   const nPeople = Math.round((opts.people ?? 2600) * k), nCars = Math.round((opts.cars ?? 1300) * k), nEnemy = opts.enemies ?? 0;
-  buildGraph(info.streets || []); PLAZAS = info.plazas || [];
+  buildGraph((info.streets || []).filter((s) => !s.lot)); PLAZAS = info.plazas || []; // the tracks that lead to single houses are not through roads
   const cam = info.cam;
   populate(opts, Object.assign({ noPop: info.noPop }, cam));
   for (const N of NODES) { N.tl = N.e.length >= 3 && rnd() < 0.8; N.off = rr(0, 40); }

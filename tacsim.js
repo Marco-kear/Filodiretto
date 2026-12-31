@@ -767,6 +767,11 @@ G.setSize(W, H);
   // La linea di vista passa sul rilievo vero, tra gli edifici e attraverso alberi e siepi (vedi G.los). Scorgere non è istantaneo:
   // vicino basta un attimo, al limite della vista servono alcuni secondi di osservazione; chi sparisce resta segnato per poco.
   G.envMul = (S, f) => { const E = S.env || {}; let k = E.fog || 1; if (E.night) k *= f.d.th ? .85 : .4; else if (E.dusk) k *= f.d.th ? .95 : .7; if (f.d.th) k = Math.max(k, (E.fog || 1) * .8 + .15); return Math.min(1, k); };
+  // Quanto lontano si vede NON è la gittata dell'arma. Dipende da che cosa si guarda — un carro allo scoperto si distingue a tre chilometri,
+  // una squadra di fanti a uno, un tiratore appostato a mezzo — e solo in parte da chi guarda (ottiche buone, occhio nudo, ottiche rotte).
+  // Poi contano il riparo, il movimento, la vampa di chi spara, la quota, il tempo e la notte, e che in mezzo non ci sia niente.
+  G.sizeR = (e) => 3300 * Math.pow(e.ride ? .9 : e.d.sig, 1.15);
+  G.seeK = (f) => clamp(Math.pow((f.d.opt || 900) / 1400, .6), .6, 1.4) * (f.optk ? .5 : 1);
   G.sightRange = (S, f, e) => { // a che distanza f scorge e, ora
     const M = S.map, tc = G.terrAt(M, e.x, e.y), fired = S.t - e.lastFire, rec = f.d.id === 'rec' || f.d.optics;
     let c = 1; if (e.inb) c = e.inb.bunker ? (fired < 5 ? .4 : .22) : fired < 5 ? .55 : .3; else if (e.tr) c = e.tr.lvl > 2 ? .3 : e.tr.lvl > 1 ? .38 : .52; else if (tc === 1) c = e.d.kind === 'inf' ? .4 : .5; else if (tc === 2) c = .58; else if (tc === 7) c = e.d.kind === 'inf' ? .45 : .7; else if (M.cov && M.cov.has(((e.x / 4) | 0) * 8192 + ((e.y / 4) | 0))) c = .65;
@@ -775,7 +780,7 @@ G.setSize(W, H);
     if (fired < 6) { const wk = e.lastW || 'mg'; m *= wk === 'shell' || wk === 'rocket' ? 2.2 : wk === 'gun' ? 1.7 : wk === 'auto' || wk === 'msl' || wk === 'rkt' ? 1.45 : 1.25; }   // la vampa tradisce chi spara
     const E = S.env || {}; if (E.dust && e.mv && (e.d.kind === 'veh' || e.ride) && tc !== 4 && tc !== 5 && tc !== 1) m *= 1 + .8 * E.dust;   // la polvere sollevata si vede da lontano
     const kh = clamp(1 + (M.hc[M.idx(f.x, f.y)] + eyeH(f) - M.hc[M.idx(e.x, e.y)] - 3) / 130, .88, 1.3);                            // dall'alto si vede più lontano, dal basso meno
-    return Math.min(4200, f.d.opt * (f.optk ? .5 : 1) * (e.ride ? .9 : e.d.sig) * c * m * kh * G.floorVis(f) * (f.mv ? .8 : 1) * G.envMul(S, f));
+    return Math.min(4500, G.sizeR(e) * G.seeK(f) * c * m * kh * G.floorVis(f) * (f.mv ? .8 : 1) * G.envMul(S, f));
   };
   function vision(S, dt = .3) {
     const U = S.units;
@@ -785,7 +790,7 @@ G.setSize(W, H);
       for (const f of U) {
         if (!f.alive || f.side === e.side || f.d.jet) continue;
         const d = Math.hypot(f.x - e.x, f.y - e.y);
-        if (air) { if (d < (f.d.airVis || f.d.opt * 1.6 * G.envMul(S, f)) && (e.d.jet || G.los(S, f.x, f.y, e.x, e.y, eyeH(f), eyeH(e)))) { rate = 9 * S.detMul[f.side]; break; } continue; }
+        if (air) { if (d < (f.d.airVis || 4200 * G.seeK(f) * G.envMul(S, f)) && (e.d.jet || G.los(S, f.x, f.y, e.x, e.y, eyeH(f), eyeH(e)))) { rate = 9 * S.detMul[f.side]; break; } continue; }
         const R = G.sightRange(S, f, e); if (d > R * 1.15) continue;
         if (!G.los(S, f.x, f.y, e.x, e.y, eyeH(f), eyeH(e))) continue;
         keep = true; if (d < R) { const r = (d < 120 ? 9 : 0.3 + 2.4 * (1 - d / R)) * S.detMul[f.side]; if (r > rate) rate = r; }
@@ -1064,7 +1069,7 @@ G.setSize(W, H);
     S.compDirty = true;
     S.lv = (S.lv || 0) + 1;
     S.fx.push({ k: 'collapse', x: b.x, y: b.y, r: 14 + b.fl * 4, t: 0, dur: 1.4 });
-    addFire(S, b.x, b.y, 35 + Math.random() * 25, 1 + b.fl * .25);
+    if (Math.random() < .12) addFire(S, b.x, b.y, 35 + Math.random() * 25, 1 + b.fl * .25); // un crollo è polvere e macerie: il fuoco, solo qualche volta
     S.ev.push({ k: 'collapse', b, x: b.x, y: b.y });
     if (u && u.alive) { u.inb = null; hurt(S, u, 1.5 + Math.random() * 2.5, 45, src); }
   }
@@ -1077,9 +1082,11 @@ G.setSize(W, H);
       const i = M.idx(cx, cy); if (terr[i] !== 1 || Math.random() > p) continue;
       const c = M.center(i); if (Math.hypot(c.x - x, c.y - y) > rad + 6) continue;
       terr[i] = 0; M.oh[i] = 0; S.lv = (S.lv || 0) + 1; S.cleared.push(i); S.ev.push({ k: 'clear', i, x: c.x, y: c.y });
-      if (Math.random() < .3) addFire(S, c.x, c.y, 12 + Math.random() * 20, .7, false, 1);
+      if (Math.random() < dryK(S) * .12) addFire(S, c.x, c.y, 12 + Math.random() * 20, .7, false, 1); // il legno verde non prende fuoco per una granata: solo nei paesi aridi, e di rado
     }
   }
+  // Quanto brucia il paese: quasi niente dove è verde o bagnato, molto nella stagione secca.
+  const dryK = (S) => { const d = S.env && S.env.dry !== undefined ? S.env.dry : .25; return Math.min(1, Math.pow(d / .6, 3)); };
 
   function blast(S, x, y, w, side, src) {
     S.fx.push({ k: 'boom', x, y, r: w.blast, t: 0, dur: .7, wk: w.kind, veh: w.nofx || undefined, sx: src && !w.ind && src.alive !== undefined ? src.x : undefined, sy: src && !w.ind ? src.y : undefined });   // sx, sy: da dove viene un colpo a tiro teso
@@ -1141,12 +1148,12 @@ G.setSize(W, H);
       if (st > b.st) {
         b.st = st; if (st === 2) { b.fl = Math.max(1, Math.ceil(b.fl0 / 2)); for (const ci of b.cells || []) S.map.oh[ci] = Math.round(b.fl * 3.1 + 1); S.lv = (S.lv || 0) + 1; }
         S.fx.push({ k: 'collapse', x: b.x, y: b.y, r: 8 + b.fl0 * 2, t: 0, dur: 1, part: 1 });
-        if (Math.random() < .75) { addFire(S, b.x, b.y, 20 + Math.random() * 25, .8 + b.fl0 * .15); S.fires[S.fires.length - 1].b = b; }
+        if (Math.random() < (w.inc || w.burn ? .85 : .06)) { addFire(S, b.x, b.y, 20 + Math.random() * 25, .8 + b.fl0 * .15); S.fires[S.fires.length - 1].b = b; } // un palazzo colpito brucia se il colpo è incendiario; con l'esplosivo, di rado
         S.ev.push({ k: 'bdmg', b, x: b.x, y: b.y });
       }
     }
     if (w.blast >= 36) clearForest(S, x, y, w.blast * .5, w.blast >= 55 ? .6 : .3);
-    if (w.blast >= 55 && Math.random() < .4) addFire(S, x, y, 12 + Math.random() * 14, .9);
+    if (w.blast >= 55 && Math.random() < .03 + .09 * dryK(S)) addFire(S, x, y, 12 + Math.random() * 14, .9); // una granata pesante accende l'erba solo dove è secca
   }
 
   function impact(S, s) {
@@ -1164,7 +1171,7 @@ G.setSize(W, H);
     if (w.ind) {
       if (s.mine) { scatterMines(S, s); return; }
       if (s.cl) { for (const c of s.cl) for (let i = 0; i < (w.sub || 1); i++) { const a = Math.random() * 6.283, r = i ? 22 + Math.random() * 50 : 0; blast(S, clamp(c.x + Math.cos(a) * r, 5, W - 5), clamp(c.y + Math.sin(a) * r, 5, H - 5), w, s.side, s.src); } return; }
-      blast(S, s.x1, s.y1, s.inc ? (w._inc || (w._inc = Object.assign({}, w, { dmg: w.dmg * .45, ap: w.ap * .3, blast: w.blast * .6, burn: null }))) : w, s.side, s.src);
+      blast(S, s.x1, s.y1, s.inc ? (w._inc || (w._inc = Object.assign({}, w, { dmg: w.dmg * .45, ap: w.ap * .3, blast: w.blast * .6, burn: null, inc: 1 }))) : w, s.side, s.src);
       const bn = s.inc ? (w.blast >= 55 ? [30, 30] : [22, 24]) : w.burn; if (bn) addBurn(S, s.x1, s.y1, bn[0], bn[1]);
       return;
     }
@@ -1832,7 +1839,7 @@ G.setSize(W, H);
     }
     // Gli incendi nel bosco si allargano piano alle celle vicine, per qualche passo.
     for (const f of S.fires) {
-      if (!f.gen || f.gen > 3 || f.t < 4 || Math.random() > .06) continue;
+      if (!f.gen || f.gen > 3 || f.t < 4 || Math.random() > .06 * dryK(S)) continue;
       const nx = f.x + ((Math.random() * 3 | 0) - 1) * C, ny = f.y + ((Math.random() * 3 | 0) - 1) * C; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
       const i = M.idx(nx, ny); if (M.terr[i] !== 1) continue;
       const c = M.center(i); M.terr[i] = 0; M.oh[i] = 0; S.lv = (S.lv || 0) + 1; S.cleared.push(i); S.ev.push({ k: 'clear', i, x: c.x, y: c.y, burn: 1 }); addFire(S, c.x, c.y, 14 + Math.random() * 18, .7, false, f.gen + 1);

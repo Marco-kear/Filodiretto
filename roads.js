@@ -14,7 +14,7 @@ export function buildRoads(group, streets) {
     for (const run of runs) strip(run, st, src);
   }
   function strip(pts, st, src) {
-    const hw = st.w / 2, side = st.walk !== false && st.w >= 10 ? 1 : 0, kind = st.main ? 1 : st.dirt ? 2 : st.w < 9 ? 3 : 0;
+    const SURF = { gravel: 4, pave: 5, soil: 6, lawn: 7, cobble: 8, earth: 9 }, hw = st.w / 2, side = st.walk !== false && st.w >= 10 && !st.surf ? 1 : 0, kind = st.surf ? SURF[st.surf] || 4 : st.main ? 1 : st.dirt ? 2 : st.w < 9 ? 3 : 0;
     let len = 0; const tot = src.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - src[i - 1][0], p[1] - src[i - 1][1]) : 0), 0);
     for (let i = 0; i < pts.length; i++) {
       const [x, z] = pts[i], p0 = pts[Math.max(0, i - 1)], p1 = pts[Math.min(pts.length - 1, i + 1)];
@@ -37,13 +37,22 @@ export function buildRoads(group, streets) {
       float n1 = texture2D(tDet, vRW.xz / 7.0).r, n2 = texture2D(tDet, vRW.xz / 31.0).g, n3 = texture2D(tDet, vRW.xz / 1.3).b;
       float walkW = side > 0.5 ? min(2.6, w * 0.18) : 0.0, road = w * 0.5 - walkW;
       vec3 asph = mix(vec3(0.16, 0.16, 0.155), vec3(0.24, 0.235, 0.225), n2) * (0.82 + 0.3 * n3);
-      float rural = step(2.5, kind), dirt = step(1.5, kind) * (1.0 - rural);
+      float surf = step(3.5, kind), rural = step(2.5, kind) * (1.0 - surf), dirt = step(1.5, kind) * (1.0 - step(2.5, kind));
       if (dirt > 0.5) asph = mix(vec3(0.36, 0.31, 0.25), vec3(0.3, 0.27, 0.22), n1);                         // dirt / gravel track
       float rpatch = step(0.78, texture2D(tDet, vRW.xz / 19.0 + 0.3).r); asph = mix(asph, asph * 0.72, rpatch * 0.8);
       float lane = road * 0.5; float track = smoothstep(0.5, 0.0, abs(aw - lane * 0.55)) + smoothstep(0.5, 0.0, abs(aw - lane * 1.45));
       asph *= 1.0 - 0.12 * track * (1.0 - dirt);
       if (rural > 0.5) { asph *= 0.92 + 0.1 * n1; float sh = smoothstep(road - 0.6, road - 0.05, aw + (n3 - 0.5) * 0.5); asph = mix(asph, mix(vec3(0.34, 0.31, 0.27), vec3(0.42, 0.39, 0.33), n1), sh); }
       float crack = smoothstep(0.035, 0.0, abs(texture2D(tDet, vRW.xz / 3.0).g - 0.5)) * step(0.55, n2); asph *= 1.0 - crack * 0.45;
+      if (surf > 0.5) { // not a road: the ground round a house — gravel, paving, a dug bed, a mown lawn, cobbles, trodden earth
+        if (kind < 4.5) { asph = mix(vec3(0.46, 0.43, 0.37), vec3(0.6, 0.57, 0.5), n3) * (0.82 + 0.3 * n1); asph *= 1.0 - 0.14 * smoothstep(0.5, 0.0, abs(aw - min(0.8, road * 0.5))) * step(2.4, w); }
+        else if (kind < 5.5) { vec2 q = vRW.xz / 0.62; float j = step(0.07, min(fract(q.x), fract(q.y))), hq = fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453); asph = mix(vec3(0.5, 0.48, 0.45), vec3(0.6, 0.58, 0.54), hq) * (0.72 + 0.28 * j) * (0.9 + 0.15 * n1); }
+        else if (kind < 6.5) { float rows = 0.5 + 0.5 * sin(across * 6.2832 / 0.75); asph = mix(vec3(0.19, 0.14, 0.09), vec3(0.3, 0.23, 0.16), rows) * (0.8 + 0.4 * n3); float gr = step(0.6, rows) * step(0.3, fract(along / 0.5 + n1 * 2.0)); asph = mix(asph, vec3(0.13, 0.3, 0.07) * (0.7 + 0.7 * n3), gr * 0.8); }
+        else if (kind < 7.5) { float str = step(0.5, fract(across / 1.2)); asph = mix(vec3(0.15, 0.225, 0.075), vec3(0.165, 0.245, 0.082), str) * (0.8 + 0.4 * n3) * (0.88 + 0.24 * n1); }
+        else if (kind < 8.5) { vec2 q = vRW.xz / 0.24; q.x += 0.5 * floor(q.y); float j = smoothstep(0.0, 0.2, min(min(fract(q.x), 1.0 - fract(q.x)), min(fract(q.y), 1.0 - fract(q.y)))); asph = mix(vec3(0.34, 0.32, 0.3), vec3(0.5, 0.48, 0.44), fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453)) * (0.55 + 0.45 * j); }
+        else asph = mix(vec3(0.34, 0.27, 0.19), vec3(0.42, 0.34, 0.24), n1) * (0.85 + 0.3 * n3);
+        if (kind < 4.5 || kind > 5.5 && kind < 7.5 || kind > 8.5) { float e = min(road - aw, min(along, tot - along)); if (e < min(0.7, road * 0.45) * (0.7 * n3 + 0.3 * n1)) discard; } } // soft ground has a ragged edge; paving is cut square
+      if (dirt > 0.5 && w < 5.0) { float e = road - aw; if (e < 0.45 * n3 - 0.05) discard; } // a narrow track wears a ragged edge into the grass
       vec3 col = asph;
       float ends = smoothstep(4.0, 9.0, along) * smoothstep(4.0, 9.0, tot - along);
       if (kind < 1.5) {

@@ -264,7 +264,10 @@ body.cine #toasts{visibility:visible}body.cine #toasts .toast:not(.good){display
 #tcross.turn{color:#ffb24a}#tcross.foe{color:#ff5a48}#tcross.turn i{border-style:dashed}
 .tacsc #obj,.tacsc #score,.tacsc #civ,.tacsc #pause{display:none}.tacsc #hud .top{top:calc(76px + var(--st))}
 .tacsc #tbar{bottom:auto;top:calc(116px + var(--st));justify-content:center}
-.tacsc #tfeed{top:calc(172px + var(--st));max-width:min(300px,64vw)}.tacsc #toasts{top:calc(270px + var(--st))}.tacsc .tf:nth-last-child(n+3){display:none}
+#tmini{position:absolute;left:calc(8px + var(--sl));top:calc(166px + var(--st));width:clamp(78px,21vw,96px);height:auto;border-radius:8px;border:1px solid rgba(255,255,255,.4);box-shadow:0 2px 10px rgba(0,0,0,.55);pointer-events:none;display:none;opacity:.94}
+.tacsc #tmini{display:block}
+.tacsc #tfeed{top:calc(318px + var(--st));max-width:min(300px,64vw)}
+@media (min-width:700px){#tmini{top:calc(8px + var(--st));width:min(128px,23vh)}.tacsc #tfeed{top:calc(172px + var(--st));left:calc(150px + var(--sl))}}.tacsc #toasts{top:calc(270px + var(--st))}.tacsc .tf:nth-last-child(n+3){display:none}
 .tacsc #hud .bot{justify-content:flex-end}.tacsc #bz{position:absolute;right:12px;bottom:106px;z-index:2}.tacsc #wbar{bottom:calc(158px + var(--sb));right:calc(92px + var(--sr))}.tacsc #wbar .cat{display:none}
 .noarm #wbar,.noarm #bf,.noarm #bw,.noarm #bz,.noarm #ammo{display:none!important}
 #tbar{position:absolute;left:0;right:0;bottom:calc(8px + var(--sb));display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:0 8px;pointer-events:auto}
@@ -385,7 +388,7 @@ body.cine #toasts{visibility:visible}body.cine #toasts .toast:not(.good){display
 <div id="brief" hidden><h2 id="brieft"></h2><p id="briefp"></p></div>
 <div id="load">CARICAMENTO…</div>
 
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./air.js":"./air.js?v=76","./career.js":"./career.js?v=76","./engine.js":"./engine.js?v=76","./flora.js":"./flora.js?v=76","./game.js":"./game.js?v=76","./life.js":"./life.js?v=76","./mapgen.js":"./mapgen.js?v=76","./maps.js":"./maps.js?v=76","./marks.js":"./marks.js?v=76","./nature.js":"./nature.js?v=76","./rigs.js":"./rigs.js?v=76","./roads.js":"./roads.js?v=76","./services.js":"./services.js?v=76","./traffic.js":"./traffic.js?v=76","./vm.js":"./vm.js?v=76","./water.js":"./water.js?v=76","./weather.js":"./weather.js?v=76","./world.js":"./world.js?v=76","./tacsim.js":"./tacsim.js?v=76"}}</script>
-<script type="module" src="./game.js?v=76"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./air.js":"./air.js?v=78","./career.js":"./career.js?v=78","./engine.js":"./engine.js?v=78","./flora.js":"./flora.js?v=78","./game.js":"./game.js?v=78","./life.js":"./life.js?v=78","./mapgen.js":"./mapgen.js?v=78","./maps.js":"./maps.js?v=78","./marks.js":"./marks.js?v=78","./nature.js":"./nature.js?v=78","./rigs.js":"./rigs.js?v=78","./roads.js":"./roads.js?v=78", "./town.js": "./town.js?v=78","./services.js":"./services.js?v=78","./traffic.js":"./traffic.js?v=78","./vm.js":"./vm.js?v=78","./water.js":"./water.js?v=78","./weather.js":"./weather.js?v=78","./world.js":"./world.js?v=78","./tacsim.js":"./tacsim.js?v=78"}}</script>
+<script type="module" src="./game.js?v=78"></script>
 </body>
 </html>

@@ -363,7 +363,7 @@ export function foliageMat(m, key = 'f') {
         for (int i = 0; i < 4; i++) {
           vec4 s = uShock[i]; vec4 sp = uShockP[i];
           if (s.w >= 0.0) {
-            float r = (uTime - s.w) * sp.x; vec2 d2 = fB.xz - s.xz; float d = length(d2); float since = (r - d) / sp.x; float lim = sp.z * sp.w;
+            float tw = uTime - s.w, r = sp.x * tw + 2.2 * sp.z * (1.0 - exp(-tw * sp.x * 1.3636 / sp.z)); vec2 d2 = fB.xz - s.xz; /* the front starts several times faster than sound and slows to it: the same law the world uses for what the wave breaks */ float d = length(d2); float since = (r - d) / sp.x; float lim = sp.z * sp.w;
             if (since > 0.0 && since < 9.0 && d < lim) {
               float A = sp.y / (1.0 + d / sp.z) * smoothstep(lim, lim * 0.5, d);
               float b = A * exp(-since * 1.1) * (since < 0.12 ? since / 0.12 : cos((since - 0.12) * 6.5));
@@ -384,6 +384,7 @@ export function foliageMat(m, key = 'f') {
 // the trees that are outside the level's band of distance, and inside the narrow band where two levels meet the pixels are shared out
 // between them by a fixed screen pattern, so a tree never pops from one shape to the next.
 export const preRender = []; // jobs done just before every picture is drawn
+export const BEDU = { value: 0 }; preRender.push(() => { BEDU.value = W.hasWater ? 1 : 0; }); // the land shader has to know when there is water lying at height zero
 export const LODU = { cam: { value: new V3() }, lod: { value: new THREE.Vector4(0, 0, 1, 0.14) }, lodF: { value: new THREE.Vector4(0, 0, 1, 0.14) }, cone: { value: new THREE.Vector4(0, 0, 1, 1e9) }, cosT: { value: -2 } };
 export function treeMat(m, o = {}) { // o.tier: 0 close, 1 middle, 2 far, 3 close and middle together, -1 always; o.leaf: leaf cards; o.merged: bark and leaves in one mesh; o.depth: the shadow pass; o.set: 1 = the wood's own distances
   const key = 't' + o.tier + (o.leaf ? 'l' : 'w') + (o.merged ? 'm' : '') + (o.depth ? 'd' : '') + (o.set ? 'f' : '');
@@ -392,7 +393,7 @@ export function treeMat(m, o = {}) { // o.tier: 0 close, 1 middle, 2 far, 3 clos
     base(sh);
     sh.uniforms.uLodCam = LODU.cam; sh.uniforms.uLod = o.set ? LODU.lodF : LODU.lod; sh.uniforms.uLodCone = LODU.cone; sh.uniforms.uLodCosT = LODU.cosT;
     const D = `#define TREE_TIER ${o.tier}\n` + (o.merged ? '#define TREE_MERGED\n' : '') + (o.leaf ? '#define TREE_LEAF\n' : '') + (o.depth ? '#define TREE_DEPTH\n' : '');
-    sh.vertexShader = D + 'uniform vec3 uLodCam; uniform vec4 uLod, uLodCone; uniform float uLodCosT; varying float vLodF; varying float vTreeD; varying float vLeafK;\n#ifdef TREE_MERGED\nattribute float aKind;\n#endif\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    sh.vertexShader = D + 'uniform vec3 uLodCam; uniform vec4 uLod, uLodCone; uniform float uLodCosT; varying float vLodF; varying float vTreeD; varying float vLeafK;\n#if defined( TREE_MERGED ) || defined( TREE_LEAF )\nattribute float aKind;\n#endif\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       vLodF = 1.0; vTreeD = 0.0; vLeafK = 1.0;
       #ifdef USE_INSTANCING
       {
@@ -415,16 +416,19 @@ export function treeMat(m, o = {}) { // o.tier: 0 close, 1 middle, 2 far, 3 clos
             if (vLodF == 0.0) transformed = vec3(0.0);
           #endif
         #endif
-        #ifdef TREE_MERGED
-          vLeafK = aKind;
+        #if defined( TREE_MERGED ) || defined( TREE_LEAF )
+          vLeafK = aKind > 0.5 ? 1.0 : 0.0;
           #ifdef USE_INSTANCING_COLOR
-            if (aKind > 0.5 && instanceColor.r < 0.0) transformed = vec3(0.0);
+          { // the red of a tree's colour also says how much of its crown is gone (every 2 on top of the tint is one step); below zero: bare
+            float tL = floor(max(instanceColor.r, 0.0) * 0.5), tLoss = tL >= 2.0 ? 0.74 : tL >= 1.0 ? 0.42 : 0.0;
+            if (aKind > 0.5 && (instanceColor.r < 0.0 || aKind - 1.0 < tLoss)) transformed = vec3(0.0); }
           #endif
         #endif
       }
       #endif`).replace('#include <color_vertex>', `#include <color_vertex>
-      #if defined( TREE_MERGED ) && defined( USE_INSTANCING_COLOR ) && defined( USE_COLOR )
-        vColor.rgb = aKind > 0.5 ? color.rgb * abs(instanceColor.rgb) : color.rgb * (instanceColor.r < 0.0 ? 0.32 : 1.0);
+      #if ( defined( TREE_MERGED ) || defined( TREE_LEAF ) ) && defined( USE_INSTANCING_COLOR ) && defined( USE_COLOR )
+      { vec3 tTint = vec3(abs(instanceColor.r) - 2.0 * floor(max(instanceColor.r, 0.0) * 0.5), abs(instanceColor.g), abs(instanceColor.b));
+        vColor.rgb = aKind > 0.5 ? color.rgb * tTint : color.rgb * (instanceColor.r < 0.0 ? 0.32 : 1.0); }
       #endif`);
     const fade = `#include <clipping_planes_fragment>
       #if TREE_TIER >= 0 && ! defined( TREE_DEPTH )
@@ -642,6 +646,13 @@ const TEXGEN = {
       for (let y = ty * T; y < (ty + 1) * T; y++) for (let x = tx * T; x < (tx + 1) * T; x++) { const i = (y * S + x) * 4, a = d[i + 3]; if (a < 250) { const k = a / 255; d[i] = d[i] * k + f[0] * (1 - k); d[i + 1] = d[i + 1] * k + f[1] * (1 - k); d[i + 2] = d[i + 2] * k + f[2] * (1 - k); } } }
     const t = new THREE.DataTexture(new Uint8Array(d.buffer), S, S, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = ANI; t.needsUpdate = true; return t;
   },
+  litter() { // leaves and twigs fallen on the ground, thick in the middle and thinning out
+    const S = 512, c = mkCanvas(S, S), g = c.getContext('2d'); let sd = 733; const R = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+    for (let i = 0; i < 2300; i++) { const a = R() * 6.283, d = Math.pow(R(), 0.8) * 240, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d, L = 2.6 + R() * 3.2, k = 0.5 + R() * 0.6, br = R() < 0.22, pale = R() < 0.2;
+      g.save(); g.translate(x, y); g.rotate(R() * 6.283); g.globalAlpha = Math.min(1, (1 - d / 250) * 1.5 + 0.08); g.fillStyle = br ? `rgb(${(116 * k) | 0},${(92 * k) | 0},${(50 * k) | 0})` : pale ? `rgb(${(128 * k) | 0},${(150 * k) | 0},${(98 * k) | 0})` : `rgb(${(92 * k) | 0},${(128 * k) | 0},${(62 * k) | 0})`; g.beginPath(); g.ellipse(0, 0, L, L * 0.44, 0, 0, 7); g.fill(); g.restore(); }
+    g.globalAlpha = 0.85; g.strokeStyle = 'rgb(74,58,40)'; for (let i = 0; i < 46; i++) { const a = R() * 6.283, d = R() * 190, x = 256 + Math.cos(a) * d, y = 256 + Math.sin(a) * d, b = R() * 6.283, L = 10 + R() * 30; g.lineWidth = 1 + R() * 1.6; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(b) * L, y + Math.sin(b) * L); if (R() < 0.5) g.lineTo(x + Math.cos(b) * L + Math.cos(b + 0.7) * L * 0.4, y + Math.sin(b) * L + Math.sin(b + 0.7) * L * 0.4); g.stroke(); }
+    return toTex(c);
+  },
   leaves() {
     // leaf cluster card: many small leaves with midribs, alpha cut-out
     const S = 512, c = mkCanvas(S, S), g = c.getContext('2d');
@@ -759,8 +770,11 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
   if (cells) m.defines = { CELLS: '' };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uLit: WINLIT, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, uSunCW: SKYU.sunC, uSnowB: SNOW, rubTex: { value: tex('rubble') }, wallTex: { value: F.a }, dataTex: { value: F.d }, roofTex: { value: roof }, emTex: { value: em || F.a }, emStr: { value: emStr }, wallScale: { value: new THREE.Vector2(...wallScale) }, roofScale: { value: roofScale } });
-    sh.vertexShader = 'attribute float aBase; attribute float aStyle; varying vec3 vWP; varying vec3 vWN; varying float vLY; varying float vStyle; varying float vInt; varying float vDmg; varying float vCY;\n#ifdef CELLS\nattribute float aExt; attribute float aDmg;\n#endif\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      vInt = 0.0; vDmg = 0.0; vCY = position.y;
+    sh.vertexShader = 'attribute float aBase; attribute float aStyle; varying vec3 vWP; varying vec3 vWN; varying float vLY; varying float vStyle; varying float vInt; varying float vDmg; varying float vCY; varying float vBl;\n#ifdef CELLS\nattribute float aExt; attribute float aDmg;\n#else\nattribute vec4 aBlast;\n#endif\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vInt = 0.0; vDmg = 0.0; vCY = position.y; vBl = 0.0;
+      #if ! defined( CELLS ) && defined( USE_INSTANCING )
+        { float bw = 1.0 - aBlast.w; vBl = objectNormal.x > 0.5 ? aBlast.x : objectNormal.x < -0.5 ? aBlast.y : objectNormal.z > 0.5 ? aBlast.z : objectNormal.z < -0.5 ? bw : 0.4 * max(max(aBlast.x, aBlast.y), max(aBlast.z, bw)); } /* how hard a blast wave has hit this face of the building (the fourth is stored upside down, so a mesh without the numbers reads as untouched) */
+      #endif
       #ifdef CELLS
         float fb = objectNormal.x > 0.5 ? 1.0 : objectNormal.x < -0.5 ? 2.0 : objectNormal.y > 0.5 ? 4.0 : objectNormal.y < -0.5 ? 8.0 : objectNormal.z > 0.5 ? 16.0 : 32.0;
         vInt = mod(floor(aExt / fb + 0.01), 2.0) > 0.5 ? 0.0 : 1.0; vDmg = aDmg;
@@ -771,7 +785,7 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
       #endif
       vLY = wp4.y - baseY;
       vWP = (modelMatrix * wp4).xyz; vWN = normalize(mat3(modelMatrix) * wn3);`);
-    sh.fragmentShader = 'uniform vec3 uSkyT, uSkyH, uSunW, uSunCW; uniform float uLit; float gMask = 0.0, gRev = 0.0, gDrawn = 0.0, gRk = 0.0; vec2 gCell = vec2(0.0); vec3 gRoom = vec3(0.5), gVts = vec3(0.0, 0.0, 1.0), gTu = vec3(1.0, 0.0, 0.0);\nuniform sampler2D wallTex, dataTex, roofTex, emTex, rubTex; uniform float uSnowB; uniform float emStr, roofScale; uniform vec2 wallScale; varying vec3 vWP; varying vec3 vWN; varying float vLY; varying float vStyle; varying float vInt; varying float vDmg; varying float vCY;\n' +
+    sh.fragmentShader = 'float bH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); } float bN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(bH(i), bH(i + vec2(1.0, 0.0)), f.x), mix(bH(i + vec2(0.0, 1.0)), bH(i + vec2(1.0, 1.0)), f.x), f.y); }\nuniform vec3 uSkyT, uSkyH, uSunW, uSunCW; uniform float uLit; float gMask = 0.0, gRev = 0.0, gDrawn = 0.0, gRk = 0.0; vec2 gCell = vec2(0.0), gWuv = vec2(0.5); vec3 gRoom = vec3(0.5), gVts = vec3(0.0, 0.0, 1.0), gTu = vec3(1.0, 0.0, 0.0);\nuniform sampler2D wallTex, dataTex, roofTex, emTex, rubTex; uniform float uSnowB; uniform float emStr, roofScale; uniform vec2 wallScale; varying vec3 vWP; varying vec3 vWN; varying float vLY; varying float vStyle; varying float vInt; varying float vDmg; varying float vCY; varying float vBl;\n' +
       sh.fragmentShader.replace('#include <map_fragment>', `
         vec3 bn = normalize(vWN); vec2 buv = vec2(0.0); vec4 btex; vec4 bdat = vec4(0.94, 0.6, 0.0, 1.0); bool isWall = abs(bn.y) < 0.5;
         vec2 auv = vec2(0.0), agx = vec2(0.0), agy = vec2(0.0);
@@ -792,7 +806,7 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
           btex = textureGrad(wallTex, auv, agx, agy);
           if (gRev > 0.5) { btex.rgb = vec3(0.8, 0.78, 0.73) * (gRev > 1.5 && gVts.y > 0.0 ? 0.55 : 0.86); bdat = vec4(0.94, 0.6, 0.0, 1.0); }
           { float wk = texture2D(rubTex, vec2(buv.x * wallScale.x * 0.07, vLY * 0.004 + buv.x * 0.21)).g; btex.rgb *= 1.0 - 0.17 * smoothstep(0.3, 0.95, wk) * (1.0 - step(bdat.r, 0.3)); } // rain has run down the plaster for years
-          gMask = 1.0 - smoothstep(0.14, 0.3, bdat.r); gCell = floor(buv * vec2(4.0, 2.0)) + st * 17.0; // the pane this pixel belongs to
+          gMask = 1.0 - smoothstep(0.14, 0.3, bdat.r); gCell = floor(buv * vec2(4.0, 2.0)) + st * 17.0; gWuv = fract(buv * vec2(4.0, 2.0)); // the pane this pixel belongs to, and where on it
           { float hc = fract(sin(dot(gCell, vec2(127.1, 311.7))) * 43758.5453), hd = fract(hc * 57.31), fy = fract(buv.y * 2.0);
             vec3 blind = mix(vec3(0.74, 0.7, 0.62), vec3(0.5, 0.55, 0.6), hd); // curtains and blinds, drawn to a different height in each room
             float drawn = step(0.62, hc) * step(1.0 - (0.25 + 0.6 * hd), fy); gDrawn = drawn;
@@ -826,7 +840,22 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
           diffuseColor.rgb /= max(vec3(0.35), vColor.rgb);
         }
         { float soot = vDmg * smoothstep(0.25, 0.75, texture2D(rubTex, vWP.xz * 0.11 + vec2(vWP.y * 0.07)).r + vDmg * 0.4); diffuseColor.rgb *= 1.0 - 0.78 * clamp(soot, 0.0, 1.0); }
-        #endif`)
+        #endif
+        if (vBl > 0.01 && isWall) { // a blast wave has swept this wall: plaster knocked off in patches, a film of dust, more of both the harder it was hit
+          vec2 wq2 = vec2(vWP.x + vWP.z, vWP.y); float pk2 = texture2D(rubTex, vec2(vWP.x - vWP.z, vWP.y * 1.3) * 0.83 + 0.37).r, nA = bN(wq2 * 0.9 + 3.1), nB = bN(wq2 * 2.7 + 11.7), nC = bN(wq2 * 7.5);
+          float nz = nA * 0.5 + nB * 0.32 + nC * 0.18, thr = mix(0.76, 0.55, vBl), chip = smoothstep(thr, thr + 0.02, nz) * (1.0 - gMask); // plaster off in patches: a few small ones after a distant blast, a third of the wall after a close one
+          float rim = smoothstep(thr - 0.035, thr, nz) * (1.0 - chip) * (1.0 - gMask); // the broken edge of the plaster round each patch
+          float crack = smoothstep(0.02, 0.0, abs(nB - 0.5)) * smoothstep(0.45, 0.62, nA) * smoothstep(0.12, 0.5, vBl) * (1.0 - gMask) * (1.0 - chip); /* hairline cracks run through the plaster between the patches */
+          #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+            vec3 vcc = max(vec3(0.35), vColor.rgb);
+          #else
+            vec3 vcc = vec3(1.0);
+          #endif
+          vec3 under = mix(vec3(0.56, 0.36, 0.27), vec3(0.6, 0.57, 0.52), step(0.5, fract(vStyle * 0.37 + 0.2))); // what is under the plaster: brick in some houses, block in others
+          float course = smoothstep(0.42, 0.5, abs(fract(vWP.y * 6.0) - 0.5)); under *= (0.72 + 0.4 * pk2) * (1.0 - 0.3 * course);
+          diffuseColor.rgb = mix(diffuseColor.rgb, under / vcc, chip * 0.92);
+          diffuseColor.rgb *= (1.0 - 0.5 * crack) * (1.0 - 0.32 * rim);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.333))) * 0.9 + 0.03, vBl * 0.3); }`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = (isWall && vInt < 0.5) ? bdat.r : (vInt > 0.5 ? 1.0 : roughnessFactor);')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (isWall && vInt < 0.5 && gRk > 0.0) { // surface relief only where a pixel is small enough to show it: far walls skip two texture reads
@@ -844,8 +873,20 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
           vec3 skyR = Rw.y > 0.0 ? mix(uSkyH, uSkyT, pow(Rw.y, 0.45)) : uSkyH * mix(0.32, 0.12, min(1.0, -Rw.y * 3.0));
           float open = mix(0.3, 1.0, smoothstep(2.0, 30.0, vLY)); // low floors mirror the street, not the sky
           vec3 refl = skyR * open * fr * 1.15 + uSunCW * (pow(max(dot(Rw, uSunW), 0.0), 900.0) * 14.0 + pow(max(dot(Rw, uSunW), 0.0), 40.0) * 0.25) * open;
-          totalEmissiveRadiance += refl * gMask * (1.0 - vDmg);
-          diffuseColor.rgb *= 1.0 - 0.5 * gMask * fr; }
+          float brk = step(fract(hc * 91.7 + 0.13), vBl * 1.25), crk = 0.0; // windows blown in by a blast
+          if (brk > 0.5) { // the middle of the pane is gone, leaving a ragged hole on the dark room; what glass is left round it is starred white with cracks. Hit harder, nothing is left in the frame
+            vec2 wq = gWuv - 0.5; float an = atan(wq.y, wq.x) / 6.2832 + fract(hc * 37.1), rad = length(wq), hk = fract(hc * 53.9), lw = max(0.012, 1.2 * length(fwidth(vWP)) * 0.3);
+            float rh = mix(0.09, 0.8, smoothstep(0.15, 0.85, vBl + (hk - 0.5) * 0.35)) * (0.62 + 0.75 * abs(fract(an * 5.0) - 0.5) + 0.5 * abs(fract(an * 13.0 + hk) - 0.5));
+            float ray = smoothstep(lw, lw * 0.4, abs(fract(an * 9.0 + hk) - 0.5) / 9.0 * 6.2832 * rad), ring = smoothstep(lw, lw * 0.4, abs(rad - rh - 0.05 - 0.08 * hk)) + smoothstep(lw * 1.6, 0.0, rad - rh);
+            brk = step(rad, rh); crk = (1.0 - brk) * clamp(ray + ring, 0.0, 1.0); }
+          totalEmissiveRadiance += refl * gMask * (1.0 - vDmg) * (1.0 - brk);
+          diffuseColor.rgb *= (1.0 - 0.5 * gMask * fr * (1.0 - brk)) * (1.0 - 0.85 * gMask * brk); 
+          #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+            diffuseColor.rgb += vec3(0.5, 0.55, 0.58) * crk * gMask / max(vec3(0.35), vColor.rgb);
+          #else
+            diffuseColor.rgb += vec3(0.5, 0.55, 0.58) * crk * gMask;
+          #endif
+          }
         { float es = max(emStr, uLit * 1.5 + step(0.9, uLit) * 0.9); if (es > 0.0 && isWall && vInt < 0.5 && gRev < 0.5) { // lamps: each room decides for itself, so no two blocks show the same pattern
             float hl = fract(sin(dot(gCell, vec2(41.3, 289.1))) * 24634.63), on = step(emStr > 0.0 ? 0.5 : 1.0 - 0.45 * min(uLit, 1.0), hl);
             vec3 lamp = mix(vec3(1.0, 0.76, 0.48), vec3(0.78, 0.88, 1.0), step(0.8, fract(hl * 9.7))) * (0.7 + 0.6 * fract(hl * 5.3));
@@ -906,9 +947,9 @@ export function terrainMat(map, ring = false) {
   if (ring) m.defines = { RING: '' };
   const det = tex('detail');
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.detail = { value: det }; sh.uniforms.uSnow = SNOW; sh.uniforms.uSand = SAND; sh.uniforms.uRock = ROCK; Object.assign(sh.uniforms, ssrUniforms(), { uWet: WET, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, tForest: FOREST.tex, uForP: FOREST.p, uForC: FOREST.c, uLand: FOREST.land, uAlt: ring ? ALTR : ALT });
+    sh.uniforms.detail = { value: det }; sh.uniforms.uSnow = SNOW; sh.uniforms.uSand = SAND; sh.uniforms.uRock = ROCK; Object.assign(sh.uniforms, ssrUniforms(), { uWet: WET, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, tForest: FOREST.tex, uForP: FOREST.p, uForC: FOREST.c, uLand: FOREST.land, uBed: BEDU, uAlt: ring ? ALTR : ALT });
     sh.vertexShader = 'varying vec3 vWP2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWP2 = (modelMatrix * vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader = SSR_GLSL + FIELD_GLSL + '\nuniform sampler2D detail, tForest; uniform float uSnow, uSand, uWet; uniform vec3 uSkyT, uSkyH, uSunW, uForC; uniform vec4 uRock, uForP, uAlt; uniform float uLand; varying vec3 vWP2; float tPaved = 0.0, tWorn = 0.0, tPud = 0.0, tSteep = 0.0, tBig = 0.5, tSnowK = 0.0, tUp = 1.0;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.86 - 0.3 * tWorn, tPaved); roughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * uWet), 0.05, tPud);').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    sh.fragmentShader = SSR_GLSL + FIELD_GLSL + '\nuniform sampler2D detail, tForest; uniform float uSnow, uSand, uWet; uniform vec3 uSkyT, uSkyH, uSunW, uForC; uniform vec4 uRock, uForP, uAlt; uniform float uLand, uBed; varying vec3 vWP2; float tPaved = 0.0, tWorn = 0.0, tPud = 0.0, tSteep = 0.0, tBig = 0.5, tSnowK = 0.0, tUp = 1.0;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.86 - 0.3 * tWorn, tPaved); roughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * uWet), 0.05, tPud);').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       if (tPud > 0.01) { // standing water mirrors the sky and whatever stands or burns beyond it
         vec3 Vw = normalize(vWP2 - cameraPosition); vec2 rp = (texture2D(detail, vWP2.xz / 1.3).rg - 0.5) * 0.03; vec3 Nw = normalize(vec3(rp.x, 1.0, rp.y)); vec3 Rw = reflect(Vw, Nw);
         float fr = 0.03 + 0.97 * pow(1.0 - max(dot(-Vw, Nw), 0.0), 5.0); vec3 sk = mix(uSkyH, uSkyT, pow(max(Rw.y, 0.0), 0.45));
@@ -921,10 +962,10 @@ export function terrainMat(map, ring = false) {
           diffuseColor.rgb = mix(diffuseColor.rgb, rock, tSteep); } }
       vec2 q1 = mat2(0.829, 0.559, -0.559, 0.829) * vWP2.xz, q2 = mat2(0.454, 0.891, -0.891, 0.454) * vWP2.xz; // the same noise laid at two turned angles never lines up with itself: no chequerboard from above
       float d1 = texture2D(detail, q1 / 11.3).r; float d2 = texture2D(detail, q2 / 83.0).g; float d3 = texture2D(detail, q2 / 1.9).b; float d4 = texture2D(detail, q2 / 577.0 + 0.37).r;
-      float tSoil = 0.0;
+      float tSoil = 0.0, bed = uBed * (1.0 - smoothstep(-0.7, 0.3, vWP2.y + (d1 - 0.5) * 0.5)); // under the water there is no farmland: the bed of the sea, lake or river
       { // open ground seen from afar: no field is one colour. Dry and green stretches, plots that differ from their neighbours, cover worn through to the earth, and the tracks that run between the plots
         float mx0 = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mn0 = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
-        tSoil = (1.0 - (1.0 - smoothstep(0.035, 0.1, mx0 - mn0)) * (1.0 - smoothstep(0.3, 0.5, mx0))) * (1.0 - tSteep) * (1.0 - uSnow) * smoothstep(0.02, 0.07, mx0 - mn0);
+        tSoil = (1.0 - (1.0 - smoothstep(0.035, 0.1, mx0 - mn0)) * (1.0 - smoothstep(0.3, 0.5, mx0))) * (1.0 - tSteep) * (1.0 - uSnow) * smoothstep(0.02, 0.07, mx0 - mn0) * (1.0 - bed);
         if (tSoil > 0.01) {
         vec4 FA = fieldAt(vWP2.xz); float td = FA.x, fw = fwidth(td); // metres to the nearest plot boundary: that is where the track runs
         float veg = smoothstep(-0.02, 0.05, diffuseColor.g - diffuseColor.b - 0.6 * max(diffuseColor.r - diffuseColor.g, 0.0)); // grass and crops, not sand
@@ -942,6 +983,12 @@ export function terrainMat(map, ring = false) {
         float bare = smoothstep(0.52, 0.68, d2 * 0.55 + d1 * 0.2 + d4 * 0.25) * tSoil; diffuseColor.rgb = mix(diffuseColor.rgb, earth, bare * mix(0.28, 0.7, veg));
         float trk = (1.0 - smoothstep(0.3, 0.8, abs(td - 0.85))) * (1.0 - smoothstep(0.8, 2.5, fw)) * 0.75 + (1.0 - smoothstep(1.5, 2.6, td)) * (1.0 - smoothstep(3.0, 9.0, fw)) * 0.35;
         diffuseColor.rgb = mix(diffuseColor.rgb, earth * 1.12, trk * tSoil * 0.8); } }
+      if (uBed > 0.5 && vWP2.y < 1.4) { // the bed: pale sand and gravel in the shallows, weed and dark silt lower down; above the water line a band of damp ground
+        float dp = clamp(-vWP2.y / 7.0, 0.0, 1.0); vec3 silt = mix(vec3(0.5, 0.45, 0.34), vec3(0.17, 0.2, 0.17), smoothstep(0.0, 0.8, dp)) * (0.72 + 0.56 * d1) * (0.82 + 0.36 * d2);
+        silt = mix(silt, silt * vec3(1.4, 1.36, 1.25), smoothstep(0.62, 0.78, d3) * (1.0 - dp) * 0.6); // stones showing through
+        silt = mix(silt, vec3(0.1, 0.17, 0.09) * (0.7 + 0.6 * d1), smoothstep(0.55, 0.75, d2 * 0.6 + d4 * 0.4) * smoothstep(0.08, 0.3, dp) * 0.6); // patches of weed
+        diffuseColor.rgb = mix(diffuseColor.rgb, silt, bed * (1.0 - tSteep * 0.6));
+        diffuseColor.rgb *= 1.0 - 0.22 * (1.0 - bed) * (1.0 - smoothstep(0.3, 1.3, vWP2.y + (d1 - 0.5) * 0.5)) * (1.0 - tSteep); }
       #ifdef RING
       tBig = texture2D(detail, vWP2.xz / 2900.0).r * 0.67 + texture2D(detail, vWP2.xz / 780.0 + 0.3).r * 0.33; // the lie of the far land, finer than its few vertices: spurs, hollows, ravines
       diffuseColor.rgb *= 0.72 + 0.56 * tBig;

@@ -1,7 +1,7 @@
 // world.js — destructible world: buildings fracture cell by cell with structural support, props of ~45 kinds,
 // rigid-body debris, rubble, craters, spreading fires, persistent smoke and battle haze
 import { THREE, V3, W, scene, camera, tex, buildingMat, propMat, stdMat, rr, ri, rnd, pick, clamp, lerp, sstep, vn, Q, PSys, flash, foliageMat, registerShock, LODU, preRender } from './engine.js';
-import { SPECIES, floraParts, floraLod, floraCells } from './flora.js';
+import { SPECIES, floraParts, floraLod, floraCells, floraTop, floraStump } from './flora.js';
 export { SPECIES };
 
 export const ADD = new PSys(Q.add, true), SMK = new PSys(Q.smoke, false); SMK.dw = 0.55; /* all smoke and dust drifts with the wind unless a spawn says otherwise */
@@ -501,6 +501,42 @@ def('wreck_tank', { size: [3.6, 2.6, 7.5], hp: 400, beh: 'fracture', deb: 0x2a28
 def('stump', { size: [1.2, 5, 1.2], core: 0.3, hp: 25, flam: 0.4, beh: 'topple', shadow: true, deb: 0x3a3028 }, (g) => { g.cyl(0.25, 0.4, 4.5, 7, 0, 2.25, 0, 0x2e2620, 0.95); g.cyl(0.08, 0.14, 1.8, 5, 0.3, 3.6, 0, 0x2e2620, 0.95, 0, 0, -0.7); g.cone(0.26, 0.6, 7, 0, 4.8, 0, 0x2e2620, 0.95); });
 def('hedgehog', { size: [1.8, 1.4, 1.8], hp: 120, beh: 'fracture', shadow: false, deb: METAL }, (g) => { for (let k = 0; k < 3; k++) g.box(0.12, 0.12, 2.0, 0, 0.7, 0, 0x4a4440, 0.5, k * Math.PI / 3, k * 1.1, 0.6); });
 
+// ---- what stands round a house: the things that make a yard, a garden or a farm court look lived in ----
+def('garage', { size: [3.8, 2.9, 6.2], hp: 60, beh: 'fracture', deb: 0xb9b2a4, tints: [0xe8e2d4, 0xd8cfc0, 0xc9bfae, 0xb8ada0, 0xd9c8a8, 0xbfc4c4, 0xcdb49a] }, (g) => {
+  g.box(3.6, 2.5, 6.0, 0, 1.25, 0, WHITE, 0.85); g.box(4.0, 0.16, 6.4, 0, 2.62, 0, 0x5a5a5e, 0.7, 0.04);
+  g.box(2.7, 2.05, 0.06, 0, 1.03, 3.02, 0x8f9498, 0.5); for (let y = 0.3; y < 2; y += 0.34) g.box(2.7, 0.03, 0.07, 0, y, 3.03, 0x6f7478, 0.5);
+  g.box(0.05, 0.5, 0.8, 1.82, 1.7, -1.2, GLASS, 0.1); });
+def('carport', { size: [3.6, 2.5, 5.6], hp: 14, beh: 'fracture', shadow: true, deb: WOOD }, (g) => { for (const x of [-1.6, 1.6]) for (const z of [-2.5, 2.5]) g.box(0.12, 2.3, 0.12, x, 1.15, z, WOOD, 0.9); g.box(3.8, 0.1, 5.8, 0, 2.38, 0, 0x7a7e82, 0.5, 0.05); });
+def('greenhouse', { size: [3, 2.4, 5], hp: 8, beh: 'fracture', shadow: false, deb: 0xcfd8dc }, (g) => { g.box(2.9, 1.7, 4.9, 0, 0.85, 0, 0xa9c4c6, 0.08); g.box(1.75, 0.06, 5.0, -0.73, 2.08, 0, 0xb8d0d2, 0.08, 0, 0, 0.5); g.box(1.75, 0.06, 5.0, 0.73, 2.08, 0, 0xb8d0d2, 0.08, 0, 0, -0.5);
+  for (const z of [-2.45, 0, 2.45]) for (const x of [-1.45, 1.45]) g.box(0.05, 1.7, 0.05, x, 0.85, z, 0xf0f0f0, 0.5); g.box(2.95, 0.05, 0.05, 0, 1.7, 2.45, 0xf0f0f0, 0.5); g.box(2.95, 0.05, 0.05, 0, 1.7, -2.45, 0xf0f0f0, 0.5); });
+def('woodpile', { size: [2.4, 1.2, 0.8], hp: 12, flam: 0.9, beh: 'burn', shadow: false, deb: WOOD }, (g) => { for (let r = 0; r < 4; r++) for (let i = 0; i < 8 - (r % 2); i++) g.cyl(0.13, 0.13, 0.75, 6, -1.0 + i * 0.28 + (r % 2) * 0.14, 0.14 + r * 0.25, 0, r % 2 ? 0x7a5a3a : 0x8a6a45, 0.95, Math.PI / 2); });
+def('clothesline', { size: [4.2, 2, 0.6], hp: 4, flam: 1, beh: 'fracture', shadow: false, deb: 0xe8e8e8 }, (g) => { for (const x of [-2, 2]) g.cyl(0.04, 0.04, 2, 6, x, 1, 0, 0x8a8c8e, 0.5); g.box(4, 0.015, 0.015, 0, 1.9, 0, 0xdddddd, 0.6);
+  const C = [0xe8e4da, 0x4a6a9a, 0xc8483a, 0xe0c050, 0x6a8a5a, 0xf0f0f0]; for (let i = 0; i < 6; i++) g.box(0.5, 0.75 - (i % 3) * 0.15, 0.02, -1.6 + i * 0.64, 1.5 + (i % 3) * 0.07, 0, C[i], 0.95); });
+def('doghouse', { size: [0.9, 0.9, 1.1], hp: 8, beh: 'fracture', shadow: false, deb: WOOD, tints: [0x9a5a3a, 0x7a8a6a, 0x8a6a45, 0xa84a32] }, (g) => { g.box(0.8, 0.55, 1.0, 0, 0.28, 0, WHITE, 0.9); g.box(0.62, 0.05, 1.1, -0.24, 0.72, 0, 0x4a4a4e, 0.8, 0, 0, 0.7); g.box(0.62, 0.05, 1.1, 0.24, 0.72, 0, 0x4a4a4e, 0.8, 0, 0, -0.7); g.box(0.3, 0.36, 0.03, 0, 0.2, 0.51, 0x1a1a1a, 0.9); });
+def('swing', { size: [2.4, 2.2, 1.8], hp: 8, beh: 'fracture', shadow: false, deb: 0x8a8c8e, tints: [0xc8483a, 0x3a7ab8, 0x4a9a5a, 0xe0b040] }, (g) => { for (const x of [-1.1, 1.1]) { g.cyl(0.035, 0.035, 2.3, 6, x, 1.05, 0.5, WHITE, 0.5, 0.45); g.cyl(0.035, 0.035, 2.3, 6, x, 1.05, -0.5, WHITE, 0.5, -0.45); } g.cyl(0.035, 0.035, 2.3, 6, 0, 2.08, 0, WHITE, 0.5, 0, 0, Math.PI / 2);
+  for (const x of [-0.45, 0.45]) { g.box(0.012, 1.5, 0.012, x - 0.18, 1.3, 0, 0x555555, 0.5); g.box(0.012, 1.5, 0.012, x + 0.18, 1.3, 0, 0x555555, 0.5); g.box(0.42, 0.03, 0.16, x, 0.55, 0, 0x2a2a2a, 0.8); } });
+def('playset', { size: [3.2, 2.6, 1.4], hp: 10, beh: 'fracture', shadow: false, deb: WOOD, tints: [0xe0b040, 0xc8483a, 0x3a7ab8, 0x4a9a5a] }, (g) => { for (const x of [-1.4, -0.4]) for (const z of [-0.5, 0.5]) g.box(0.1, 2.4, 0.1, x, 1.2, z, WOOD, 0.9); g.box(1.1, 0.08, 1.1, -0.9, 1.3, 0, WOOD, 0.9); g.cone(0.95, 0.6, 4, -0.9, 2.65, 0, WHITE, 0.8, 0, Math.PI / 4, 0); g.box(2.1, 0.05, 0.6, 0.55, 0.68, 0, WHITE, 0.5, 0, 0, -0.62); for (const z of [-0.3, 0.3]) g.box(2.1, 0.14, 0.04, 0.55, 0.75, z, WHITE, 0.5, 0, 0, -0.62); });
+def('gtable', { size: [2.6, 2.4, 2.6], hp: 6, beh: 'fracture', shadow: false, deb: 0xe8e8e8, tints: [0xd8483a, 0x3a7ab8, 0xe8e0c8, 0x4a8a5a, 0xe0b040, 0xf0f0f0] }, (g) => { g.cyl(0.55, 0.55, 0.04, 12, 0, 0.72, 0, 0xe8e6e0, 0.6); g.cyl(0.04, 0.04, 0.72, 6, 0, 0.36, 0, 0x9a9a9a, 0.5);
+  for (let i = 0; i < 4; i++) { const a = i * 1.5708 + 0.4; g.box(0.4, 0.04, 0.4, Math.cos(a) * 0.95, 0.44, Math.sin(a) * 0.95, 0xe8e6e0, 0.6); g.box(0.4, 0.4, 0.04, Math.cos(a) * 1.13, 0.66, Math.sin(a) * 1.13, 0xe8e6e0, 0.6, 0, -a + Math.PI / 2, 0); } g.cyl(0.025, 0.025, 2.2, 6, 0, 1.1, 0, 0x8a8a8a, 0.5); g.cone(1.25, 0.45, 8, 0, 2.1, 0, WHITE, 0.9); });
+def('flowerbed', { size: [2.6, 0.5, 1.0], hp: 3, beh: 'fracture', shadow: false, deb: 0x5a4030 }, (g) => { g.box(2.6, 0.16, 1.0, 0, 0.08, 0, 0x4a3626, 1); const C = [0xd83a4a, 0xf0c030, 0xe86aa0, 0xf4f0e8, 0x9a5ad0, 0xf08030]; for (let i = 0; i < 14; i++) { const x = -1.15 + (i % 7) * 0.38, z = i < 7 ? -0.25 : 0.25; g.cone(0.14, 0.24, 5, x, 0.28, z, 0x3a6a2a, 0.9); g.box(0.13, 0.1, 0.13, x, 0.43, z, C[(i * 5 + 2) % 6], 0.8); } });
+def('planter', { size: [1.3, 1.0, 0.55], hp: 6, beh: 'fracture', shadow: false, deb: 0x9a8a78, tints: [0x9a5a44, 0xb9b2a4, 0x6a6a6a, 0xa87a5a] }, (g) => { g.box(1.3, 0.42, 0.5, 0, 0.21, 0, WHITE, 0.9); g.add(new THREE.IcosahedronGeometry(0.42, 0), 0x3f6f2f, 0.95, -0.3, 0.68, 0, 0, 0, 0, 1, 0.8, 0.9); g.add(new THREE.IcosahedronGeometry(0.38, 0), 0x4a7a34, 0.95, 0.33, 0.64, 0, 0, 0.6, 0, 1, 0.8, 0.9); });
+def('beanpoles', { size: [3.2, 1.9, 1.4], hp: 3, flam: 0.6, beh: 'burn', shadow: false, deb: WOOD }, (g) => { for (let i = 0; i < 6; i++) { const x = -1.4 + i * 0.56; g.cyl(0.02, 0.02, 1.9, 4, x, 0.92, 0.3, WOOD, 0.9, -0.3); g.cyl(0.02, 0.02, 1.9, 4, x, 0.92, -0.3, WOOD, 0.9, 0.3); g.cone(0.22, 1.3, 5, x, 0.75, 0, 0x3f7a2c, 0.95); } g.cyl(0.02, 0.02, 3.2, 4, 0, 1.78, 0, WOOD, 0.9, 0, 0, Math.PI / 2); });
+def('mailbox', { core: 0.2, size: [0.3, 1.2, 0.45], hp: 3, beh: 'topple', shadow: false, tints: [0xc8483a, 0x2a4a7a, 0x3a3a3a, 0xe8c040, 0x4a7a4a] }, (g) => { g.box(0.07, 1.0, 0.07, 0, 0.5, 0, 0x6a5a48, 0.9); g.box(0.24, 0.2, 0.42, 0, 1.08, 0, WHITE, 0.5); });
+def('picket', { size: [4, 1.05, 0.14], hp: 5, flam: 0.7, beh: 'fracture', shadow: false, deb: 0xe8e4da, tints: [0xf0ece2, 0xf0ece2, 0x7a5a3a, 0x4a6a44, 0xd8d0c0, 0x8a4a34, 0x5a4634] }, (g) => { for (let i = 0; i < 20; i++) g.box(0.09, i % 2 ? 0.95 : 1.0, 0.025, -1.9 + i * 0.2, 0.5, 0, WHITE, 0.8); g.box(4, 0.07, 0.04, 0, 0.3, -0.03, WHITE, 0.8); g.box(4, 0.07, 0.04, 0, 0.75, -0.03, WHITE, 0.8); for (const x of [-2, 2]) g.box(0.1, 1.05, 0.1, x, 0.52, -0.03, WHITE, 0.8); });
+def('gate', { size: [3.2, 1.6, 0.3], hp: 12, beh: 'fracture', shadow: false, deb: 0x5a5a5a, tints: [0x2a2a2a, 0x3a5a3a, 0x7a2a22, 0xe8e4da, 0x4a3a2a] }, (g) => { for (const x of [-1.55, 1.55]) { g.box(0.28, 1.5, 0.28, x, 0.75, 0, 0xb9b2a4, 0.9); g.box(0.36, 0.08, 0.36, x, 1.54, 0, 0x9a9488, 0.9); } for (let i = 0; i < 14; i++) g.box(0.03, 1.1, 0.03, -1.3 + i * 0.2, 0.65, 0, WHITE, 0.5); g.box(2.7, 0.05, 0.05, 0, 0.15, 0, WHITE, 0.5); g.box(2.7, 0.05, 0.05, 0, 1.15, 0, WHITE, 0.5); });
+def('pergola', { size: [3.4, 2.6, 3], hp: 10, flam: 0.7, beh: 'fracture', shadow: true, deb: WOOD }, (g) => { for (const x of [-1.5, 1.5]) for (const z of [-1.3, 1.3]) g.box(0.12, 2.3, 0.12, x, 1.15, z, WOOD, 0.9); for (let i = 0; i < 8; i++) g.box(3.5, 0.08, 0.06, 0, 2.35, -1.4 + i * 0.4, WOOD, 0.9); g.box(3.3, 0.16, 2.8, 0, 2.47, 0, 0x4a7a34, 1); });
+def('pool', { size: [4.4, 1.2, 4.4], hp: 8, beh: 'fracture', shadow: false, deb: 0x4a8ab8 }, (g) => { g.cyl(2.1, 2.1, 1.05, 18, 0, 0.53, 0, 0x3a6a9a, 0.6); g.cyl(2.02, 2.02, 0.04, 18, 0, 1.07, 0, 0x4ab0d8, 0.05); g.box(0.08, 1.4, 0.5, 2.2, 0.7, 0, 0xe8e8e8, 0.5); });
+def('trough', { size: [2.2, 0.7, 0.7], hp: 20, beh: 'fracture', shadow: false, deb: 0x8a8c8e }, (g) => { g.box(2.2, 0.5, 0.7, 0, 0.45, 0, 0x7a8086, 0.5); g.box(2.0, 0.03, 0.5, 0, 0.71, 0, 0x4a6a7a, 0.1); for (const x of [-0.9, 0.9]) g.box(0.08, 0.25, 0.6, x, 0.12, 0, 0x5a5e62, 0.6); });
+def('beehives', { size: [2.6, 1.1, 0.7], hp: 6, flam: 0.7, beh: 'fracture', shadow: false, deb: WOOD }, (g) => { const C = [0xe8d070, 0x7aa0c8, 0xe8e4da, 0x8ab87a]; for (let i = 0; i < 4; i++) { const x = -0.98 + i * 0.65; g.box(0.5, 0.6, 0.5, x, 0.6, 0, C[i], 0.85); g.box(0.58, 0.06, 0.58, x, 0.93, 0, 0x5a5a5e, 0.7); g.box(0.08, 0.3, 0.08, x - 0.18, 0.15, 0, WOOD, 0.9); g.box(0.08, 0.3, 0.08, x + 0.18, 0.15, 0, WOOD, 0.9); } });
+def('porch', { size: [2.6, 2.9, 1.7], hp: 14, beh: 'fracture', shadow: true, deb: 0xb9b2a4, tints: [0xa84a32, 0x5a5a5e, 0x7a2a22, 0x8a8680, 0x3f6a4a, 0x6a4a3a] }, (g) => { g.box(2.6, 0.18, 1.5, 0, 0.09, 0.75, 0xb9b2a4, 0.9); g.box(2.2, 0.1, 0.5, 0, 0.0, 1.7, 0xa9a294, 0.9); for (const x of [-1.15, 1.15]) g.box(0.12, 2.4, 0.12, x, 1.38, 1.38, 0xe8e4da, 0.8); g.box(2.8, 0.1, 1.75, 0, 2.72, 0.8, WHITE, 0.8, 0.22); g.box(1.0, 2.05, 0.06, 0, 1.2, 0.03, 0x4a3626, 0.8); });
+def('chimney_s', { size: [0.7, 1.7, 0.7], hp: 20, beh: 'fracture', shadow: true, deb: 0x9a5a44, tints: [0x9a5a44, 0xb9b2a4, 0x8a4a3a, 0xa8a094, 0x7a4a3a] }, (g) => { g.box(0.6, 1.6, 0.6, 0, 0.8, 0, WHITE, 0.9); g.box(0.74, 0.1, 0.74, 0, 1.62, 0, 0x4a4a4a, 0.9); });
+def('trailer', { size: [1.6, 1.0, 3.2], hp: 15, beh: 'fracture', shadow: false, deb: 0x8a8c8e, tints: [0x8a9096, 0x4a5a6a, 0x6a5a4a, 0x3a4a3a] }, (g) => { g.box(1.5, 0.45, 2.2, 0, 0.62, -0.3, WHITE, 0.6); g.box(0.06, 0.06, 1.2, 0, 0.45, 1.3, 0x4a4a4a, 0.6); for (const x of [-0.8, 0.8]) g.cyl(0.28, 0.28, 0.16, 10, x, 0.28, -0.3, TIRE, 0.9, 0, 0, Math.PI / 2); });
+def('watertank', { size: [1.7, 3.0, 1.7], hp: 20, beh: 'fracture', shadow: true, deb: 0x3a3a3a, tints: [0x1c1c1c, 0x2a4a8a, 0x6a6a6a, 0xe8e4da] }, (g) => { for (const x of [-0.6, 0.6]) for (const z of [-0.6, 0.6]) g.box(0.08, 1.6, 0.08, x, 0.8, z, 0x6a5a48, 0.8); g.box(1.5, 0.08, 1.5, 0, 1.62, 0, 0x6a5a48, 0.8); g.cyl(0.72, 0.75, 1.25, 12, 0, 2.3, 0, WHITE, 0.6); g.cyl(0.25, 0.25, 0.08, 8, 0, 2.96, 0, WHITE, 0.6); });
+def('oven', { size: [1.5, 1.4, 1.5], hp: 40, beh: 'fracture', shadow: false, deb: 0xa8784a, tints: [0xb88a5a, 0xa87a4a, 0xc8a070, 0x9a8a7a] }, (g) => { g.cyl(0.75, 0.8, 0.5, 10, 0, 0.25, 0, WHITE, 1); g.sph(0.72, 0, 0.5, 0, WHITE, 1, 1, 0.9, 1, 10, 6); g.box(0.42, 0.36, 0.1, 0, 0.68, 0.68, 0x141210, 1); });
+def('jars', { size: [1.4, 0.9, 1.0], hp: 4, beh: 'fracture', shadow: false, deb: 0xa8643a }, (g) => { const P = [[-0.45, 0, 0.34, 0.8], [0.1, 0.1, 0.3, 0.7], [0.5, -0.15, 0.26, 0.6], [-0.1, -0.3, 0.22, 0.5]]; for (const [x, z, r, h] of P) { g.cyl(r * 0.55, r, h, 8, x, h / 2, z, 0xa8643a, 0.9); g.cyl(r * 0.4, r * 0.55, 0.08, 8, x, h + 0.03, z, 0x8a4e2c, 0.9); } });
+def('tyres', { size: [1.3, 0.8, 1.3], hp: 10, flam: 0.9, beh: 'burn', shadow: false, deb: TIRE }, (g) => { for (let i = 0; i < 3; i++) g.cyl(0.36, 0.36, 0.22, 10, (i % 2) * 0.06, 0.11 + i * 0.22, 0, TIRE, 0.95); g.cyl(0.36, 0.36, 0.22, 10, 0.75, 0.36, 0.1, TIRE, 0.95, 0, 0, 1.2); });
+def('scrap', { size: [2.2, 0.9, 1.6], hp: 20, beh: 'fracture', shadow: false, deb: RUST }, (g) => { g.box(1.6, 0.05, 1.0, 0, 0.3, 0, RUST, 0.8, 0.2, 0.3, 0.1); g.box(1.1, 0.05, 0.8, 0.3, 0.5, 0.2, 0x8a8c8e, 0.5, -0.3, 0.9, 0.15); g.cyl(0.3, 0.3, 0.9, 8, -0.6, 0.3, -0.3, 0x5a6a7a, 0.6, Math.PI / 2, 0.5); g.box(0.5, 0.4, 0.5, 0.7, 0.2, -0.4, 0x4a4a4a, 0.7, 0, 0.4); });
+
 function palmTrunkGeo() {
   const g = new THREE.CylinderGeometry(0.19, 0.3, 1, 8, 6); g.translate(0, 0.5, 0);
   const p = g.attributes.position, uv = g.attributes.uv;
@@ -547,7 +583,11 @@ export function lowCarGeo(type) {
 export function propMaterial() { return propMatShared ||= propMat(); }
 export function bulletHit(x, y, z, dmg) {
   const b = hitWorld(x, y, z); if (!b) return null;
-  if (b.k === 'p') { const P = b.ref; if (!P.t.veg && !P.t.fixed) { P.hp -= dmg; if (P.hp <= 0) hitProp(P, _bh.set(x, y + 0.5, z), 1, 0, 0.35); else if (P.t.flam && rnd() < 0.015 * P.t.flam) { const c = propCenter(P, _bh); ignite(c.x, c.y, c.z, 0.7, rr(20, 40), P); } } }
+  if (b.k === 'p' && b.ref.t.flora && b.ref.st < 2) { const P = b.ref, Sp = SPECIES[P.t.flora], H = Sp.shrub ? P.t.size[1] * P.sy : treeH(P); // a round through a tree: clipped leaves drift down from the crown, pale chips fly off the trunk
+    if (camera.position.distanceToSquared(_bh.set(x, y, z)) < 700 * 700) { if (Sp.shrub || y > P.y + H * 0.36) leafBurst(x, y, z, 0.5, dmg > 30 ? 7 : 3, P, null);
+      else for (let i = 0; i < (dmg > 30 ? 6 : 3); i++) SMK.spawn({ x, y, z, vx: rr(-2.5, 2.5), vy: rr(0, 3), vz: rr(-2.5, 2.5), life: rr(0.5, 1.2), s0: rr(0.03, 0.07), s1: 0.03, c0: [0.78, 0.68, 0.48, 1], c1: [0.78, 0.68, 0.48, 0.8], tile: 3, drag: 0.6, grav: 9.8 }); }
+    if (dmg > 30 && rnd() < 0.05) stripCrown(P, 1, null, true); }
+  if (b.k === 'p') { const P = b.ref; if (!P.t.veg && !P.t.fixed) { P.hp -= dmg; if (P.hp <= 0) hitProp(P, _bh.set(x, y + 0.5, z), 1, 0, 0.35); else if (P.t.flam && rnd() < 0.004 * P.t.flam * (TINDER[P.t.name] || P.t.beh === 'explode' ? 3 : 1)) { const c = propCenter(P, _bh); ignite(c.x, c.y, c.z, 0.7, rr(20, 40), P); } } }
   return b;
 }
 const _bh = new V3();
@@ -563,7 +603,7 @@ const SINKP = [];
 const DIRTY = new Set();
 export function begin() {
   PROPS = []; BLD = []; SETS = {}; BSETS = {}; CELLS = {}; ANIM = []; SINK = []; FIRES = []; QUEUE = []; SHOCK = []; SINKP.length = 0; DEB = RUB = SCORCH = null; CH = null; HEAPS.length = 0; WEAK.length = 0; WEAKP.length = 0; CLOUDS.length = 0; DIRTY.clear();
-  FALLC.length = 0; FLORA.grid.clear(); FLORA.pools.clear(); FLORA.cam.set(1e9, 0, 0); FLORA.caps = floraCaps(); { const L = floraLod(false), F = floraLod(true); FLORA.range = [L, F]; LODU.lod.value.set(L[0], L[1], 1, 0.14); LODU.lodF.value.set(F[0], F[1], 1, 0.14); LODU.cone.value.set(0, 0, 1, 1e9); LODU.cosT.value = -2; }
+  FALLC.length = 0; WAVES.length = 0; TOPF.length = 0; TOPP.clear(); LITTER = null; STUMPS = null; FGROUP = null; FLORA.grid.clear(); FLORA.pools.clear(); FLORA.cam.set(1e9, 0, 0); FLORA.caps = floraCaps(); { const L = floraLod(false), F = floraLod(true); FLORA.range = [L, F]; LODU.lod.value.set(L[0], L[1], 1, 0.14); LODU.lodF.value.set(F[0], F[1], 1, 0.14); LODU.cone.value.set(0, 0, 1, 1e9); LODU.cosT.value = -2; }
   STATE.haze = 0; STATE.destroyed = 0; STATE.collapsed = 0; STATE.burning = 0; ADD.clear(); SMK.clear();
   ADD.budget = Q.add; SMK.budget = Q.smoke;
 }
@@ -683,12 +723,13 @@ function setPropMatrix(p, k, m) { p.ms[k].setMatrixAt(p.idx, m); dirty(p.ms[k], 
 function refreshProp(p) {
   _root.compose(_v.set(p.x, p.y, p.z), p.q, _one);
   for (let k = 0; k < p.ms.length; k++) { localMatrix(p, k, _loc); _m.multiplyMatrices(_root, _loc); setPropMatrix(p, k, _m); }
-  if (p.leafless && p.fm) { p.fm.setColorAt(p.idx, _neg); dirtyC(p.fm, p.idx); } /* bark and leaves of a tree are one mesh: a colour below zero tells the shader to drop the leaves */
+  if (p.leafless && p.fm) leafWrite(p); /* bark and leaves of a tree are one mesh: a colour below zero tells the shader to drop the leaves */
 }
 const _neg = new THREE.Color(-1, -1, -1);
+function leafWrite(p) { FLORA.dirty = true; if (p.leafless) p.fm.setColorAt(p.idx, _neg); else p.fm.setColorAt(p.idx, _lc.setRGB(p.lr + 2 * (p.thin || 0), p.lg, p.lb)); dirtyC(p.fm, p.idx); } /* the red also carries how much of the crown is gone: the shader takes it apart again */
 function hideProp(p) { for (let k = 0; k < p.ms.length; k++) setPropMatrix(p, k, ZERO_M); }
 function colorProp(p, col, part = -1) { // part 0: the wood of a tree, 1: its leaves
-  if (p.fm) { if (part === 0) return; FLORA.dirty = true; p.fm.setColorAt(p.idx, p.leafless ? _neg : col); dirtyC(p.fm, p.idx); return; } /* a tree: its one colour is that of the leaves; burnt wood is the shader's doing */
+  if (p.fm) { if (part === 0) return; p.lr = Math.min(1.9, col.r); p.lg = col.g; p.lb = col.b; leafWrite(p); return; } /* a tree: its one colour is that of the leaves; burnt wood is the shader's doing */
   for (let k = 0; k < p.ms.length; k++) { if (part >= 0 && k !== part) continue; p.ms[k].setColorAt(p.idx, col); dirtyC(p.ms[k], p.idx); } }
 function dirty(mesh, i) { const u = mesh.userData; if (u.d0 === undefined || u.d0 > i) u.d0 = i; if (u.d1 === undefined || u.d1 < i) u.d1 = i; DIRTY.add(mesh); }
 function dirtyC(mesh, i) { const u = mesh.userData; if (u.c0 === undefined || u.c0 > i) u.c0 = i; if (u.c1 === undefined || u.c1 < i) u.c1 = i; DIRTY.add(mesh); }
@@ -697,6 +738,7 @@ function flush() {
     const u = mesh.userData;
     if (u.d0 !== undefined) { mesh.instanceMatrix.addUpdateRange(u.d0 * 16, (u.d1 - u.d0 + 1) * 16); mesh.instanceMatrix.needsUpdate = true; u.d0 = u.d1 = undefined; }
     if (u.c0 !== undefined && mesh.instanceColor) { mesh.instanceColor.addUpdateRange(u.c0 * 3, (u.c1 - u.c0 + 1) * 3); mesh.instanceColor.needsUpdate = true; u.c0 = u.c1 = undefined; }
+    if (u.b0 !== undefined && u.aBlast) { u.aBlast.addUpdateRange(u.b0 * 4, (u.b1 - u.b0 + 1) * 4); u.aBlast.needsUpdate = true; u.b0 = u.b1 = undefined; }
     if (u.a0 !== undefined && u.aBase) { for (const at of [u.aBase, u.aStyle, u.aExt, u.aDmg]) if (at) { at.addUpdateRange(u.a0, u.a1 - u.a0 + 1); at.needsUpdate = true; } u.a0 = u.a1 = undefined; }
   }
   DIRTY.clear();
@@ -709,10 +751,10 @@ function bMat(kind) {
   return BMATS[kind];
 }
 function parapetGeo() { const b = new GB(), t = 0.035; b.box(1, 1, t, 0, 0.5, 0.5 - t / 2, WHITE, 0.9); b.box(1, 1, t, 0, 0.5, -0.5 + t / 2, WHITE, 0.9); b.box(t, 1, 1, 0.5 - t / 2, 0.5, 0, WHITE, 0.9); b.box(t, 1, 1, -0.5 + t / 2, 0.5, 0, WHITE, 0.9); return b.geo(); }
-function baseBoxGeo(n) { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); const a = new THREE.InstancedBufferAttribute(new Float32Array(n), 1); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aBase', a); const s = new THREE.InstancedBufferAttribute(new Float32Array(n), 1); s.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aStyle', s); return g; }
+function baseBoxGeo(n) { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); const a = new THREE.InstancedBufferAttribute(new Float32Array(n), 1); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aBase', a); const s = new THREE.InstancedBufferAttribute(new Float32Array(n), 1); s.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aStyle', s); const bl = new Float32Array(n * 4); for (let i = 3; i < bl.length; i += 4) bl[i] = 1; const ab = new THREE.InstancedBufferAttribute(bl, 4); ab.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aBlast', ab); return g; }
 function vegHeight(p) { return p.t.veg === 'tree2' ? p.sy * SPECIES[p.t.sp].trunk : p.t.veg === 'palm' ? p.sy - 0.5 : p.sy * 0.22; }
 export function finalize(group) {
-  const bySp = new Map();
+  const bySp = new Map(); FGROUP = group;
   // props
   for (const type in SETS) {
     const all = SETS[type], t = T[type], parts = t.flora ? null : partsOf(type);
@@ -734,12 +776,12 @@ export function finalize(group) {
     for (const m of meshes) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); m.boundingSphere.radius += 25; m.userData = {}; }
     }
   }
-  for (const [sp, all] of bySp) floraPlant(all, sp, group, !SPECIES[sp].shrub || Q.hi, 0, (p, m, i) => { p.ms = [m]; p.idx = i; refreshProp(p); leafTint(p.tint, _c).multiplyScalar(rr(0.84, 1.1)); _c.b *= rr(0.9, 1.06); m.setColorAt(i, _c); });
+  for (const [sp, all] of bySp) floraPlant(all, sp, group, !SPECIES[sp].shrub || Q.hi, 0, (p, m, i) => { p.ms = [m]; p.idx = i; refreshProp(p); leafTint(p.tint, _c).multiplyScalar(rr(0.84, 1.1)); _c.b *= rr(0.9, 1.06); p.lr = _c.r; p.lg = _c.g; p.lb = _c.b; m.setColorAt(i, _c); });
   { const L = floraLod(false), F = floraLod(true); FLORA.range = [L, F]; LODU.lod.value.x = L[0]; LODU.lod.value.y = L[1]; LODU.lodF.value.x = F[0]; LODU.lodF.value.y = F[1]; }
   // buildings
   for (const kind in BSETS) {
     const list = BSETS[kind], geo = baseBoxGeo(list.length);
-    const mesh = new THREE.InstancedMesh(geo, bMat(kind), list.length); mesh.castShadow = true; mesh.receiveShadow = true; mesh.userData = { aBase: geo.attributes.aBase, aStyle: geo.attributes.aStyle };
+    const mesh = new THREE.InstancedMesh(geo, bMat(kind), list.length); mesh.castShadow = true; mesh.receiveShadow = true; mesh.userData = { aBase: geo.attributes.aBase, aStyle: geo.attributes.aStyle, aBlast: geo.attributes.aBlast };
     PARAMAT[kind] ||= new THREE.MeshStandardMaterial({ map: tex('plaster'), roughness: 0.9 });
     const npar = list.filter((b) => b.para).length;
     const pmesh = npar ? new THREE.InstancedMesh(parapetGeo(), PARAMAT[kind], npar) : null; if (pmesh) { pmesh.castShadow = true; pmesh.receiveShadow = true; pmesh.userData = {}; }
@@ -897,7 +939,7 @@ function shatter(cx, cy, cz, hx, hy, hz, vx, vy, vz, scat, col, n, big, slabby) 
 // height of the rubble heaps at a point: a piece lands on the heap, not under it
 function heapAt(x, z) { let h = 0; for (const b of HEAPS) { const rx = (x - b.x) / (b.w * 0.6), rz = (z - b.z) / (b.d * 0.6), r2 = rx * rx + rz * rz; if (r2 < 1) { const hh = (b.hh || 0) * Math.sqrt(1 - r2); if (hh > h) h = hh; } } return h; }
 function updateChunks(dt) {
-  if (CH) CH.budget = Math.round(140 * CH.k);
+  if (CH) { CH.budget = Math.round(140 * CH.k); CH.tick = (CH.tick || 0) + 1; }
   if (!CH || !CH.act.length) return; const A = CH.act, P = CH.P, V = CH.V, Wv = CH.W, R = CH.R, S = CH.S, M = CH.mesh; let lo = 1e9, hi = -1;
   const drag = Math.exp(-0.06 * dt);
   for (let n = A.length - 1; n >= 0; n--) {
@@ -907,6 +949,9 @@ function updateChunks(dt) {
     const hs = S[i3 + 1] * 0.42; let g = W.H(x, z); const wet = W.hasWater && g < 0;
     if (wet) { if (y < -0.3) { CH.st[i] = 0; M.setMatrixAt(i, ZERO_M); lo = Math.min(lo, i); hi = Math.max(hi, i); A[n] = A[A.length - 1]; A.pop(); if (rnd() < 0.15) SMK.spawn({ x, y: 0.2, z, vx: 0, vy: rr(1, 3), vz: 0, life: rr(0.6, 1.2), s0: 0.3, s1: 1.5, c0: [0.9, 0.93, 0.96, 0.6], c1: [0.9, 0.93, 0.96, 0], tile: 0, grav: 6 }); continue; } }
     else if (y < g + 12 && HEAPS.length) g += heapAt(x, z);
+    if (((n + CH.tick) & 3) === 0 && S[i3] > 0.45 && y - hs > g + 0.3) { const sp2 = V[i3] * V[i3] + V[i3 + 1] * V[i3 + 1] + V[i3 + 2] * V[i3 + 2]; // a lump of masonry in flight is a projectile: what it meets is broken, or loses leaves
+      if (sp2 > 64) { const hb = W.grid.hit(x, y, z, testHit); if (hb && hb.k === 'p') { const Pp = hb.ref; if (Pp.st < 2 && !Pp.t.fixed) { const en = S[i3] * S[i3 + 1] * S[i3 + 2] * sp2 * 0.6;
+        if (Pp.t.veg || Pp.t.flora) { if (en > 25 && rnd() < 0.35) stripCrown(Pp, 1, null); } else { Pp.hp -= en; if (Pp.hp <= 0) hitProp(Pp, _v.set(x - V[i3], y, z - V[i3 + 2]), 1, 0, 0.3, 0); } V[i3] *= 0.45; V[i3 + 2] *= 0.45; } } } }
     _cq.set(R[i4], R[i4 + 1], R[i4 + 2], R[i4 + 3]);
     if (!wet && y - hs <= g) { // touching down: a dull bounce, friction, then rest
       y = g + hs; const vy = V[i3 + 1];
@@ -1542,13 +1587,13 @@ export function floodProp(p, f, from) {
 function wreckProp(p, from, s = 0.5) {
   if (p.st >= 2) return;
   if (p.t.car) { const c = propCenter(p, new V3()), col = new THREE.Color(p.tint ?? 0x888888), o = { p: new V3(p.x, p.y, p.z), yaw: p.ry, size: [p.t.size[0] * p.sx, p.t.size[1] * p.sy, p.t.size[2] * p.sz], color: col, from: from ? from.clone() : c.clone().setY(c.y - 1), power: s * 1.2, kind: p.t.car };
-    if (s > 0.85) { p.st = 3; p.box.dead = true; hideProp(p); STATE.destroyed++; breakVehicle(Object.assign(o, { full: true })); ignite(c.x, p.y + 0.4, c.z, clamp(p.t.size[0] * p.sx * 0.5, 0.8, 2.2), rr(40, 100), null); if (FX.explode && p.t.boom && rnd() < 0.5) FX.explode(c, 1, 'veh'); return; }
+    if (s > 0.85) { p.st = 3; p.box.dead = true; hideProp(p); STATE.destroyed++; breakVehicle(Object.assign(o, { full: true })); if (rnd() < 0.5 + INC) ignite(c.x, p.y + 0.4, c.z, clamp(p.t.size[0] * p.sx * 0.5, 0.8, 2.2), rr(40, 100), null); if (FX.explode && p.t.boom && rnd() < 0.5) FX.explode(c, 1, 'veh'); return; }
     breakVehicle(o); }
   p.st = 2; STATE.destroyed++;
-  charProp(p, 1);
+  const fire = rnd() < catches(p.t, INC, 1); charProp(p, fire ? 1 : 0.35); /* a wreck that did not burn keeps its paint under the dust */
   _e.set(rr(-0.08, 0.08), p.ry + rr(-0.15, 0.15), rr(-0.1, 0.1)); p.q.setFromEuler(_e); p.sy *= 0.9; refreshProp(p);
   const c = propCenter(p, _v);
-  ignite(c.x, c.y + 0.5, c.z, clamp(p.t.size[0] * p.sx * 0.55, 0.8, 2.5), rr(40, 110), p);
+  if (fire) ignite(c.x, c.y + 0.5, c.z, clamp(p.t.size[0] * p.sx * 0.55, 0.8, 2.5), rr(40, 110), p); else ignite(c.x, c.y + 0.5, c.z, 0.5, rr(6, 14), null, { noFlame: true, smolder: rr(15, 50) });
   if (p.t.sink) SINKP.push({ p, t: 0 });
   if (p.t.boom && rnd() < p.t.boom) QUEUE.push({ t: rr(0.6, 4), fn: () => { if (FX.explode) FX.explode(propCenter(p, new V3()), 1.2, 'veh'); blast(propCenter(p, new V3()), 4, { power: 0.7, secondary: true }); } });
 }
@@ -1567,37 +1612,213 @@ function updateAnim(dt) {
     const lim = Math.PI / 2 - 0.05 - Math.max(0, (W.H(p.x - a.ax.z * a.L * 0.8, p.z + a.ax.x * a.L * 0.8) - p.y) / a.L);
     if (a.th >= lim) {
       a.th = lim; a.w = -a.w * 0.25; a.bounce++;
-      if (a.bounce === 1) { dustPuff(_v.set(p.x - a.ax.z * a.L * 0.7, p.y + 0.5, p.z + a.ax.x * a.L * 0.7), clamp(a.L * 0.15, 1, 5)); if (a.L > 15 && FX.boom) FX.boom(_v, 0.4); if (!p.t.veg && a.L > 6) { shatterFallen(p); a.done = true; ANIM.splice(i, 1); continue; } }
+      if (a.bounce === 1) { dustPuff(_v.set(p.x - a.ax.z * a.L * 0.7, p.y + 0.5, p.z + a.ax.x * a.L * 0.7), clamp(a.L * 0.15, 1, 5));
+        if (p.fm && !p.leafless) { const ex = p.x - a.ax.z * a.L * 0.72, ez = p.z + a.ax.x * a.L * 0.72, cr = crownR(p); leafBurst(ex, W.H(ex, ez) + cr * 0.5, ez, cr, 34, p, null); litter(ex, ez, cr * 1.5, p); p.thin = Math.min(2, (p.thin || 0) + 1); leafWrite(p); } if (a.L > 15 && FX.boom) FX.boom(_v, 0.4); if (!p.t.veg && a.L > 6) { shatterFallen(p); a.done = true; ANIM.splice(i, 1); continue; } }
       if (a.bounce > 2 || Math.abs(a.w) < 0.2) { a.done = true; ANIM.splice(i, 1); }
     }
     _q.setFromAxisAngle(a.ax, a.th); p.q.copy(_q).multiply(a.q0); refreshProp(p);
   }
 }
-function hitProp(p, from, R, d, power) {
+function hitProp(p, from, R, d, power, inc = 0) {
   if (p.st >= 2) return;
   if (p.t.fixed) { if (power > 1.5 && !p.char) charProp(p, 0.5); return; }
-  const t = p.t, dmg = power * 120 * clamp(1 - d / (R * 2.2), 0, 1);
-  if (t.veg) {
-    if (d < R * 0.9 || dmg > p.hp) { topple(p, from, power * clamp(1.3 - d / R, 0.4, 1.5)); if (rnd() < t.flam + 0.2) ignite(p.x, p.y + p.sy * 0.8, p.z, p.t.veg === 'palm' ? 1.1 : 1.4, rr(25, 60), p); }
-    else if (d < R * 1.8 && rnd() < t.flam) ignite(p.x, p.y + p.sy * 0.9, p.z, 1, rr(25, 60), p);
+  const t = p.t, dmg = power * 120 * clamp(1 - d / (R * 2.2), 0, 1), close = clamp(1.15 - d / R, 0, 1); INC = inc;
+  if (t.veg || (t.flora && !SPECIES[t.flora].shrub)) { // a tree: felled close in, stripped of part of its crown further out; it burns only if something really sets it alight
+    if (p.st >= 1) return;
+    if (d < R * 0.75 || (!t.veg && dmg > p.hp * 2.5)) fellTree(p, from, power, close, inc, d < Math.max(1.3, R * 0.36));
+    else { if (d < R * 2.4) stripCrown(p, d < R * 1.4 ? 2 : 1, from); if (rnd() < catches(t, inc, close)) ignite(p.x, p.y + treeH(p) * 0.8, p.z, t.veg === 'palm' ? 1.1 : 1.3, rr(25, 60), p); }
     return;
   }
   p.hp -= dmg;
+  if (t.flora) { // a bush, a stretch of hedge: torn up by the blast, thinned by a near one
+    if (p.hp > 0) { stripCrown(p, 1, from); if (rnd() < catches(t, inc, close)) { const c = propCenter(p, _v); ignite(c.x, c.y, c.z, 0.9, rr(20, 50), p); } return; }
+    if (rnd() < catches(t, inc, close)) { p.st = 2; const c = propCenter(p, _v); ignite(c.x, c.y, c.z, clamp(t.size[0] * p.sx * 0.45, 0.7, 2), rr(30, 70), p); } else shredShrub(p, from, power);
+    return;
+  }
   if (p.hp > 0 && (t.beh === 'fracture' || t.beh === 'topple') && !p.weakT && p.hp < (p.hp0 || t.hp) * 0.5 && Math.max(...t.size) * Math.max(p.sx, p.sy, p.sz) > 6) { const k = 1 - p.hp / ((p.hp0 || t.hp) * 0.5); if (rnd() < 0.25 + 0.6 * k) { p.weakT = rr(3, 22) * (1.2 - k * 0.6); p.weakFrom = from.clone(); WEAKP.push(p); } }
-  if (p.hp > 0) { if (t.flam && d < R * 1.4 && rnd() < t.flam * 0.4) { const c = propCenter(p, _v); ignite(c.x, c.y, c.z, 0.9, rr(20, 50), p); } return; }
+  if (p.hp > 0) { if (t.flam && d < R * 1.4 && t.beh !== 'explode' && rnd() < catches(t, inc, close)) { const c = propCenter(p, _v); ignite(c.x, c.y, c.z, 0.9, rr(20, 50), p); } return; }
   const beh = t.beh;
   if (beh === 'wreck') wreckProp(p, from, power * clamp(1.5 - d / R, 0.2, 1.5));
   else if (beh === 'topple') topple(p, from, power);
-  else if (beh === 'explode') { const c = propCenter(p, new V3()); if (t.ammo && FX.ammo) FX.ammo(p, c); propToDebris(p, from, 1.2); if (FX.explode) FX.explode(c, clamp((t.blast || 4) / 4, 0.8, 6), 'veh'); QUEUE.push({ t: 0.08, fn: () => blast(c, t.blast || 4, { power: 1, secondary: true }) }); ignite(c.x, W.H(c.x, c.z) + 0.5, c.z, clamp((t.blast || 4) / 5, 0.8, 5), rr(60, 160), null); }
-  else if (beh === 'burn') { if (d < R * 0.7) propToDebris(p, from, power); else { p.st = 2; const c = propCenter(p, _v); ignite(c.x, c.y, c.z, clamp(t.size[0] * p.sx * 0.45, 0.7, 2), rr(30, 70), p); } }
+  else if (beh === 'explode') { const c = propCenter(p, new V3()); if (t.ammo && FX.ammo) FX.ammo(p, c); propToDebris(p, from, 1.2); if (FX.explode) FX.explode(c, clamp((t.blast || 4) / 4, 0.8, 6), 'veh'); QUEUE.push({ t: 0.08, fn: () => blast(c, t.blast || 4, { power: 1, secondary: true, inc: t.ammo ? 0.15 : 0.7 }) }); ignite(c.x, W.H(c.x, c.z) + 0.5, c.z, clamp((t.blast || 4) / 5, 0.8, 5), rr(60, 160), null); }
+  else if (beh === 'burn') { if (d < R * 0.7 || rnd() > catches(t, inc, Math.max(close, 0.5))) propToDebris(p, from, power); else { p.st = 2; const c = propCenter(p, _v); ignite(c.x, c.y, c.z, clamp(t.size[0] * p.sx * 0.45, 0.7, 2), rr(30, 70), p); } }
   else propToDebris(p, from, power);
 }
 
+/* =================== trees: broken, stripped, scattered =================== */
+const treeH = (p) => (p.t.vs ? p.sy * p.t.vs[1] : p.sy), treeW = (p) => (p.t.vs ? p.sx * p.t.vs[0] : p.sx), crownR = (p) => { const S = SPECIES[p.t.flora]; return S.shrub ? p.t.size[0] * p.sx * 0.5 : treeW(p) / S.wf * S.W; };
+let FGROUP = null, LITTER = null, STUMPS = null; const TOPP = new Map(), TOPF = [];
+const _lf = new THREE.Color();
+// leaves in the air: torn off by a blast, a splinter, a fall. They come down slowly and drift with the wind
+function leafBurst(x, y, z, r, n, p, push) {
+  const cd = camera.position.distanceToSquared(_v3.set(x, y, z)); if (cd > 2200 * 2200) return; if (cd > 700 * 700) n = Math.ceil(n * 0.35);
+  const lr = p && p.lr ? p.lr : 1, lg = p && p.lg ? p.lg : 1, lb = p && p.lb ? p.lb : 1;
+  for (let i = 0; i < n; i++) { rdir(_v2); const k = rr(0.55, 1.2), br = rnd() < 0.12, c = br ? [0.3 * k, 0.24 * k, 0.1 * k] : [0.13 * k * lr, 0.24 * k * lg, 0.06 * k * lb], sz = rr(0.06, 0.13), v = rr(0.5, 5);
+    SMK.spawn({ x: x + _v2.x * r * rnd(), y: y + _v2.y * r * rnd() * 0.7, z: z + _v2.z * r * rnd(), vx: _v2.x * v + (push ? push.x * rr(1, 5) : 0), vy: Math.abs(_v2.y) * v * 0.6 + rr(-0.5, 2.5), vz: _v2.z * v + (push ? push.z * rr(1, 5) : 0), life: rr(2.5, 6.5), s0: sz, s1: sz, c0: [c[0], c[1], c[2], 1], c1: [c[0], c[1], c[2], 0.35], tile: 3, drag: 1.7, grav: 3, wind: 1.7 }); }
+}
+// leaves and twigs left on the ground
+function litter(x, z, r, p) {
+  if (!FGROUP || (W.hasWater && W.H(x, z) < 0.2)) return;
+  if (!LITTER) { const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2); const m = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ map: tex('litter'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, roughness: 1 }), 600); m.count = 0; m.frustumCulled = false; m.receiveShadow = true; m.renderOrder = 1; m.userData = {}; m.setColorAt(0, _lf.setRGB(1, 1, 1)); FGROUP.add(m); LITTER = { mesh: m, n: 0 }; }
+  const i = LITTER.n % 600; LITTER.n++; _e.set(0, rr(0, 6.28), 0); _q.setFromEuler(_e); _m.compose(_v3.set(x, W.H(x, z) + 0.1, z), _q, _s.set(r * 2, 1, r * 2));
+  const k = rr(0.8, 1.1); LITTER.mesh.setMatrixAt(i, _m); LITTER.mesh.setColorAt(i, _lf.setRGB(k * (p && p.lr ? p.lr : 1), k * (p && p.lg ? p.lg : 1), k * (p && p.lb ? p.lb : 1))); LITTER.mesh.count = Math.min(600, LITTER.n); LITTER.mesh.instanceMatrix.needsUpdate = true; LITTER.mesh.instanceColor.needsUpdate = true;
+}
+// a near blast, a hail of splinters or a fall takes part of the crown away: one step thins it, two leave little, three leave it bare
+function stripCrown(p, lv, from, quiet) {
+  if (!p.fm || p.leafless || p.st >= 2) return; const was = p.thin || 0; if (was >= 2 && lv < 2) return;
+  if (was + lv >= 3 && !SPECIES[p.t.flora].shrub) { p.leafless = true; p.thin = 2; } else p.thin = Math.min(2, was + lv);
+  leafWrite(p); if (quiet) return;
+  const shrub = SPECIES[p.t.flora].shrub, H = shrub ? p.t.size[1] * p.sy : treeH(p), cy = p.y + (shrub ? H * 0.5 : H * 0.66), cr = crownR(p) * 0.9;
+  if (from) _v2.set(p.x - from.x, 0, p.z - from.z).normalize(); else _v2.set(0, 0, 0);
+  const px = _v2.x, pz = _v2.z; leafBurst(p.x, cy, p.z, cr, shrub ? 10 * lv : 26 * lv, p, from ? { x: px, z: pz } : null);
+  litter(p.x + px * cr * 0.6, p.z + pz * cr * 0.6, cr * (shrub ? 1.1 : 1.25), p);
+}
+function shredShrub(p, from, power) { // a bush or a hedge torn up: leaves in the air and on the ground, a few sticks thrown about
+  if (p.st >= 2) return; const c = propCenter(p, new V3()); p.st = 3; p.box.dead = true; hideProp(p); STATE.destroyed++;
+  _v2.set(p.x - from.x, 0, p.z - from.z).normalize(); const px = _v2.x, pz = _v2.z, w = p.t.size[0] * p.sx * 0.5;
+  leafBurst(c.x, c.y, c.z, w, 16 + w * 6, p, { x: px, z: pz }); litter(c.x + px * 1.2, c.z + pz * 1.2, w * 1.3 + 0.6, p);
+  if (camera.position.distanceToSquared(c) < 900 * 900) for (let i = 0; i < 3; i++) spawnDebris(_t.set(c.x + rr(-1, 1) * w, c.y, c.z + rr(-1, 1) * w), _ii.set(0.03, rr(0.25, 0.6), 0.03), _wn.set(px * rr(2, 8) * power + rr(-2, 2), rr(2, 7), pz * rr(2, 8) * power + rr(-2, 2)), _ab.set(rr(-8, 8), rr(-8, 8), rr(-8, 8)), _c.setRGB(0.3, 0.24, 0.17));
+}
+function stumpAt(x, y, z, rad, h, ry) {
+  if (!FGROUP) return;
+  if (!STUMPS) { const T = floraStump(), m = new THREE.InstancedMesh(T.geo, T.mat, 700); m.customDepthMaterial = T.depth; m.count = 0; m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; m.userData = {}; m.setColorAt(0, _lf.setRGB(1, 1, 1)); FGROUP.add(m); STUMPS = { mesh: m, n: 0 }; }
+  const i = STUMPS.n % 700; STUMPS.n++; _e.set(rr(-0.05, 0.05), ry, rr(-0.05, 0.05)); _q.setFromEuler(_e); _m.compose(_v3.set(x, y, z), _q, _s.set(rad, h, rad)); STUMPS.mesh.setMatrixAt(i, _m); STUMPS.mesh.setColorAt(i, _lf.setRGB(1, 1, 1)); STUMPS.mesh.count = Math.min(700, STUMPS.n); STUMPS.mesh.instanceMatrix.needsUpdate = true; STUMPS.mesh.instanceColor.needsUpdate = true;
+}
+// how a tree goes down: thrown over whole, snapped so that the top comes down hinged on the stump, or blown apart into lengths of trunk
+function fellTree(p, from, power, close, inc, pit) {
+  if (p.st >= 1) return; const t = p.t, fire = rnd() < catches(t, inc, close), H = treeH(p);
+  if (!p.fm || t.veg === 'palm') { topple(p, from, power * clamp(0.4 + close, 0.4, 1.5)); if (fire) ignite(p.x, p.y + H * 0.8, p.z, t.veg === 'palm' ? 1.1 : 1.4, rr(25, 60), p); return; }
+  const mode = pit || (close > 0.6 && power >= 0.45) ? 2 : rnd() < 0.3 + 0.55 * close ? 1 : 0;
+  if (mode === 0) { topple(p, from, power * (0.5 + close)); if (fire) ignite(p.x, p.y + H * 0.8, p.z, 1.4, rr(25, 60), p); return; }
+  breakTree(p, from, power, mode, fire, pit);
+}
+function breakTree(p, from, power, mode, fire, pit) { // pit: the tree stood where the crater now is, so nothing of it is left standing
+  const sp = p.t.flora, S = SPECIES[sp], T = floraTop(sp), H = treeH(p), cutH = T.cut * H, rad = Math.max(0.08, S.r0 * H * 1.05), cr = crownR(p);
+  _v2.set(p.x - from.x, 0, p.z - from.z); if (_v2.lengthSq() < 0.01) _v2.set(rr(-1, 1), 0, rr(-1, 1)); _v2.normalize(); const dx = _v2.x, dz = _v2.z;
+  const near = camera.position.distanceToSquared(_v3.set(p.x, p.y, p.z)) < 1800 * 1800, thin = p.thin || 0, lr = p.lr, lg = p.lg, lb = p.lb, bare = p.leafless;
+  p.st = 3; p.box.dead = true; hideProp(p); STATE.destroyed++;
+  if (!pit) stumpAt(p.x, p.y - 0.05, p.z, rad, cutH * rr(0.72, 0.86), p.ry);
+  SMK.spawn({ x: p.x, y: p.y + cutH, z: p.z, vx: dx * 2, vy: 1.5, vz: dz * 2, life: rr(2, 4), s0: rad * 3, s1: rad * 14 + 2, c0: [0.72, 0.64, 0.48, 0.5], c1: [0.74, 0.68, 0.56, 0], tile: ri(0, 1), drag: 1, wind: 1 }); /* a puff of pale sawdust where the wood tears */
+  if (near) for (let i = 0; i < 4; i++) spawnDebris(_t.set(p.x + rr(-1, 1) * rad, p.y + cutH + rr(0, 0.5), p.z + rr(-1, 1) * rad), _ii.set(0.03, rr(0.12, 0.4), 0.05), _wn.set(dx * rr(3, 10) + rr(-3, 3), rr(3, 9), dz * rr(3, 10) + rr(-3, 3)), _ab.set(rr(-12, 12), rr(-12, 12), rr(-12, 12)), _c.setRGB(0.82, 0.7, 0.48));
+  if (mode === 1) { // snapped: the top comes over, turning on the stump, until the crown is on the ground
+    let P = TOPP.get(sp); if (!P) { const m = new THREE.InstancedMesh(T.geo, T.mat, 14); m.customDepthMaterial = T.depth; m.castShadow = true; m.receiveShadow = Q.level !== 'bassa'; m.frustumCulled = false; m.count = 0; m.userData = {}; for (let i = 0; i < 14; i++) { m.setMatrixAt(i, ZERO_M); m.setColorAt(i, _lf.setRGB(1, 1, 1)); } if (FGROUP) FGROUP.add(m); P = { mesh: m, n: 0 }; TOPP.set(sp, P); }
+    const i = P.n % 14; P.n++; P.mesh.count = Math.min(14, P.n); const L = H * (1 - T.cut);
+    for (let k = TOPF.length - 1; k >= 0; k--) if (TOPF[k].m === P.mesh && TOPF[k].i === i) TOPF.splice(k, 1);
+    TOPF.push({ m: P.mesh, i, x: p.x, y: p.y + cutH, z: p.z, q0: p.q.clone(), sx: treeW(p), sy: H, sz: p.t.vs ? p.sz * p.t.vs[0] : p.sz, ax: new V3(dz, 0, -dx), th: 0.04, w: rr(0.25, 0.7) * power + 0.2, lim: Math.acos(clamp((cr * 0.45 - cutH) / (L * 0.72), -0.85, 0.2)), L, cr, bounce: 0, thin, bare, lr, lg, lb, dx, dz, fire });
+  } else { // blown apart: lengths of trunk and broken boughs thrown out, the leaves in the air
+    if (near) { const nl = H > 9 ? 3 : 2; for (let i = 0; i < nl; i++) { const len = H * rr(0.09, 0.15); spawnDebris(_t.set(p.x + dx * i, p.y + cutH + H * 0.16 * (i + 0.6), p.z + dz * i), _ii.set(rad * 0.8, len, rad * 0.8), _wn.set(dx * rr(3, 9) * power + rr(-2, 2), rr(3, 8), dz * rr(3, 9) * power + rr(-2, 2)), _ab.set(rr(-4, 4), rr(-2, 2), rr(-4, 4)), _c.setRGB(S.bark[0] * 0.8, S.bark[1] * 0.8, S.bark[2] * 0.8)); }
+      for (let i = 0; i < 6; i++) spawnDebris(_t.set(p.x + rr(-1, 1) * cr * 0.6, p.y + H * rr(0.45, 0.85), p.z + rr(-1, 1) * cr * 0.6), _ii.set(0.05, rr(0.4, 1.1), 0.05), _wn.set(dx * rr(2, 11) * power + rr(-4, 4), rr(2, 9), dz * rr(2, 11) * power + rr(-4, 4)), _ab.set(rr(-7, 7), rr(-7, 7), rr(-7, 7)), _c.setRGB(S.bark[0] * 0.75, S.bark[1] * 0.75, S.bark[2] * 0.75)); }
+    if (!bare) { leafBurst(p.x, p.y + H * 0.66, p.z, cr, Math.round(70 * (1 - thin * 0.3)), p, { x: dx, z: dz }); litter(p.x + dx * cr * 0.8, p.z + dz * cr * 0.8, cr * 1.6, p); if (H > 8) litter(p.x + dx * cr * 2.2 + rr(-2, 2), p.z + dz * cr * 2.2 + rr(-2, 2), cr * 1.1, p); }
+    if (fire) ignite(p.x + dx * 2, W.H(p.x + dx * 2, p.z + dz * 2) + 0.4, p.z + dz * 2, 0.9, rr(20, 45), null);
+  }
+}
+function updateTops(dt) {
+  for (let n = TOPF.length - 1; n >= 0; n--) {
+    const a = TOPF[n]; a.w += 1.5 * 9.81 / Math.max(1.5, a.L) * Math.sin(Math.max(a.th, 0.05)) * dt; a.th += a.w * dt;
+    if (a.th >= a.lim) { a.th = a.lim; a.w = -a.w * 0.22; a.bounce++;
+      if (a.bounce === 1) { // the crown hits the ground: part of it stays there as leaves and broken twigs
+        const ex = a.x + a.dx * a.L * 0.75, ez = a.z + a.dz * a.L * 0.75, ey = W.H(ex, ez); dustPuff(_v.set(ex, ey + 0.4, ez), clamp(a.L * 0.14, 0.8, 3));
+        if (!a.bare) { leafBurst(ex, ey + a.cr * 0.5, ez, a.cr, 36, a, null); litter(ex, ez, a.cr * 1.5, a); a.thin = Math.min(2, a.thin + 1); }
+        if (a.L > 12 && FX.boom) FX.boom(_v, 0.3);
+        if (a.fire) ignite(ex, ey + 0.5, ez, 1.1, rr(25, 55), null); }
+      if (a.bounce > 2 || Math.abs(a.w) < 0.15) { TOPF.splice(n, 1); a.done = true; } }
+    _q.setFromAxisAngle(a.ax, a.th).multiply(a.q0); _m.compose(_v.set(a.x, a.y, a.z), _q, _s.set(a.sx, a.sy, a.sz)); a.m.setMatrixAt(a.i, _m);
+    a.m.setColorAt(a.i, a.bare ? _neg : _lf.setRGB(a.lr + 2 * a.thin, a.lg, a.lb)); a.m.instanceMatrix.needsUpdate = true; a.m.instanceColor.needsUpdate = true;
+  }
+}
+
+/* =================== the blast wave, the splinters =================== */
+// The front leaves the charge several times faster than sound and slows to it within a few lengths of the fireball:
+// the radius it has reached after t seconds, for a blast whose heavy damage ends at R
+export const waveR = (t, R) => 343 * t + 2.2 * R * (1 - Math.exp(-t * 467.7 / R));
+const WAVES = [];
+function startWave(p, R, power, inc) {
+  const Rw = Math.min(Math.max(280, R * 3), R * 6.5), list = [];
+  W.grid.query(p.x - Rw, p.z - Rw, p.x + Rw, p.z + Rw, (b) => { const d = distToBox(p, b); if (d > R * 0.9 && d < Rw) list.push([d, b]); });
+  if (!list.length) return; list.sort((a, b) => a[0] - b[0]);
+  WAVES.push({ p: p.clone(), R, power, inc, t: 0, list, i: 0 });
+}
+function updateWaves(dt) {
+  for (let s = WAVES.length - 1; s >= 0; s--) {
+    const S = WAVES[s]; S.t += dt; const r = waveR(S.t, S.R); let work = 0;
+    while (S.i < S.list.length && S.list[S.i][0] <= r && work < 70) {
+      const [d, b] = S.list[S.i++]; work++; if (b.dead) continue; const P = S.power * Math.pow(S.R / Math.max(d, S.R), 1.8); // what is left of the pressure at this distance
+      if (b.k === 'b') { const B = b.ref; if (P > 0.02) blastMark(B, S.p, clamp(P * 1.15, 0.03, 1)); }
+      else if (b.k === 'p') { const pr = b.ref, t = pr.t; if (pr.st >= 1 || d <= S.R * 2.2) continue; // nearer than that the blast itself has already dealt with it
+        if (pr.fm) { if (P > 0.06 && rnd() < P * 2.4) stripCrown(pr, 1, S.p); else if (P > 0.02 && rnd() < 0.5) leafBurst(pr.x, pr.y + treeH(pr) * 0.66, pr.z, 1.5, 4, pr, null); }
+        else if (!t.veg && !t.fixed && P * 60 > pr.hp * 0.5) { pr.hp -= P * 60; if (pr.hp <= 0) hitProp(pr, S.p, 1, 0, 0.3, 0); } }
+    }
+    if (S.i >= S.list.length) WAVES.splice(s, 1);
+  }
+}
+// a face of a building swept by a blast wave: windows go, plaster comes off; the harder the blow the more
+export function blastMark(B, from, amt) {
+  if (!(B.idx >= 0) || B.st !== 'intact') return; const S = BSETS[B.kind]; if (!S || !S.mesh || !S.mesh.userData.aBlast) return;
+  const dx = from.x - B.x, dz = from.z - B.z, side = Math.abs(dx) / B.w > Math.abs(dz) / B.d ? (dx > 0 ? 0 : 1) : (dz > 0 ? 2 : 3), u = S.mesh.userData, A = u.aBlast.array, o = B.idx * 4;
+  const get = (k) => (k === 3 ? 1 - A[o + 3] : A[o + k]), set = (k, v) => { A[o + k] = k === 3 ? 1 - v : v; };
+  const old = get(side), now = Math.min(1, old + amt * (1 - old * 0.5)); if (now - old < 0.012) return;
+  set(side, now); for (let k = 0; k < 4; k++) if ((k >> 1) !== (side >> 1)) set(k, Math.min(1, get(k) + amt * 0.25));
+  if (u.b0 === undefined || u.b0 > B.idx) u.b0 = B.idx; if (u.b1 === undefined || u.b1 < B.idx) u.b1 = B.idx; DIRTY.add(S.mesh);
+  if (camera.position.distanceToSquared(_v3.set(B.x, B.y + B.h * 0.5, B.z)) > 1300 * 1300) return;
+  const wide = side < 2 ? B.d : B.w, n = Math.round(clamp((now - old) * wide * Math.min(B.h, 40) * 0.22, 3, 34)), ox = side === 0 ? 1 : side === 1 ? -1 : 0, oz = side === 2 ? 1 : side === 3 ? -1 : 0;
+  for (let i = 0; i < n; i++) { // glass and plaster come down the face
+    const along = rr(-0.46, 0.46) * wide, x = side < 2 ? B.x + ox * (B.w / 2 + 0.25) : B.x + along, z = side < 2 ? B.z + along : B.z + oz * (B.d / 2 + 0.25), y = B.y + rr(1.4, Math.max(2, B.h - 0.6));
+    for (let k = 0; k < 3; k++) SMK.spawn({ x: x + rr(-0.5, 0.5), y: y + rr(-0.4, 0.4), z: z + rr(-0.5, 0.5), vx: ox * rr(0.5, 3.5) + rr(-0.6, 0.6), vy: rr(-1, 1.5), vz: oz * rr(0.5, 3.5) + rr(-0.6, 0.6), life: rr(1.2, 2.6), s0: rr(0.04, 0.09), s1: 0.04, c0: [0.72, 0.8, 0.84, 1], c1: [0.72, 0.8, 0.84, 0.9], tile: 3, drag: 0.2, grav: 9.8 });
+    if (i % 3 === 0) SMK.spawn({ x, y, z, vx: ox * rr(0.5, 2), vy: rr(-0.6, 0.2), vz: oz * rr(0.5, 2), life: rr(3, 7), s0: 0.6, s1: rr(2.5, 4.5), c0: [0.7, 0.67, 0.6, 0.32], c1: [0.72, 0.69, 0.63, 0], tile: ri(0, 1), drag: 0.8, grav: 0.6, wind: 0.8 }); }
+  if (B.roof && now - old > 0.12) { const pr = B.roof.find((q) => q.st < 2 && /^roof_/.test(q.t.name)); // tiles shaken loose slide off the eave on the side that took the wave
+    if (pr) { const nt = Math.round(clamp((now - old) * wide * 0.9, 2, 12)), col = new THREE.Color(pr.t.deb ?? 0x8a3a2a); for (let i = 0; i < nt; i++) { const along = rr(-0.48, 0.48) * wide;
+      _v.set(side < 2 ? B.x + ox * (B.w / 2 + 0.35) : B.x + along, B.y + B.h + rr(0, 0.5), side < 2 ? B.z + along : B.z + oz * (B.d / 2 + 0.35));
+      spawnDebris(_v, _v2.set(rr(0.1, 0.17), 0.012, rr(0.14, 0.2)), _v3.set(ox * rr(0.4, 2.2) + rr(-0.4, 0.4), rr(-0.5, 1.2), oz * rr(0.4, 2.2) + rr(-0.4, 0.4)), new THREE.Vector3(rr(-7, 7), rr(-7, 7), rr(-7, 7)), col, { life: rr(14, 30) }); } } }
+  if (FX.glass) FX.glass(_v3.set(B.x + ox * B.w / 2, B.y + Math.min(B.h, 12) * 0.5, B.z + oz * B.d / 2), now - old);
+}
+// splinters: a shell throws them much further than its blast reaches. Each is followed until it meets the ground, a wall, a tree or a thing
+function fragments(p, R, power) {
+  const cd = camera.position.distanceTo(p); if (cd > 3200) return;
+  const n = Math.round(clamp(8 + 5 * R * Math.sqrt(power), 10, cd > 1300 ? 14 : 42));
+  for (let k = 0; k < n; k++) {
+    const a = rr(0, 6.283), el = rr(-0.1, 0.5) * (rnd() < 0.7 ? 0.45 : 1), ce = Math.cos(el), dx = Math.cos(a) * ce, dy = Math.sin(el), dz = Math.sin(a) * ce, range = R * rr(3, 8) + 6;
+    for (let q = R * 0.9 + 0.8; q < range; q += 1.7) {
+      const x = p.x + dx * q, y = p.y + 0.6 + dy * q - 0.0009 * q * q, z = p.z + dz * q, g = W.H(x, z);
+      if (y < g + 0.05) { if (cd < 1500 && rnd() < 0.55 && !(W.hasWater && g < 0.2)) SMK.spawn({ x, y: g + 0.15, z, vx: dx * 1.5, vy: rr(1, 2.6), vz: dz * 1.5, life: rr(0.8, 1.8), s0: 0.2, s1: rr(0.9, 1.6), c0: [0.56, 0.5, 0.42, 0.5], c1: [0.6, 0.55, 0.47, 0], tile: ri(0, 1), drag: 1.5 }); break; }
+      const b = W.grid.hit(x, y, z, testHit); if (!b) continue;
+      if (b.k === 'b') { if (FX.fragMark) FX.fragMark(_v3.set(x, y, z), b.ref, _v2.set(dx, dy, dz), power); }
+      else { const P = b.ref, t = P.t;
+        if (t.veg || t.flora) { if (cd < 1200) { leafBurst(x, y, z, 0.5, 4, P, null); SMK.spawn({ x, y, z, vx: -dx, vy: 0.6, vz: -dz, life: rr(0.8, 1.6), s0: 0.15, s1: 0.8, c0: [0.62, 0.55, 0.42, 0.5], c1: [0.64, 0.58, 0.46, 0], tile: ri(0, 1), drag: 1.5 }); }
+          P.fragN = (P.fragN || 0) + 1; if (P.fragN >= 3 && !(P.thin > 0)) stripCrown(P, 1, p, cd > 900); }
+        else if (!t.fixed && P.st < 2) { P.hp -= 16 + 26 * power; if (cd < 1500) ADD.spawn({ x, y, z, vx: -dx * rr(2, 6), vy: rr(1, 5), vz: -dz * rr(2, 6), life: rr(0.15, 0.4), s0: 0.16, s1: 0.04, c0: [8, 5, 2, 1], c1: [3, 1, 0.2, 0], tile: 3, grav: 9.8 }); if (P.hp <= 0) hitProp(P, p, 1, 0, 0.35, 0); } }
+      break;
+    }
+  }
+}
+
 /* =================== fire & smoke =================== */
+// A fire needs something that burns and something that lights it. Blast and splinters light almost nothing: green wood is half water,
+// masonry does not burn. What starts fires is burning fuel — incendiaries, a vehicle's tank, a depot — on dry or oily things.
+export const FIRECOND = { dry: 0.25, wet: 0 }; // set by the game for each map: how parched the country is (0 lush … 1 dry season), and rain or snow on the ground
+export function setFireCond(dry, wet) { FIRECOND.dry = clamp(dry, 0, 1); FIRECOND.wet = clamp(wet, 0, 1); }
+const TINDER = { haystack: 1, tent: 1, market_awning: 1, hut: 1, stall: 1 };
+let INC = 0; // how incendiary the blow being worked out is: 0 a shell, 1 napalm
+// chance that a thing takes fire. inc: burning fuel thrown on it (0 … 1); close: 1 inside the fireball … 0 at its edge
+function catches(t, inc, close) {
+  const dry = FIRECOND.dry; let p;
+  if (t.flora || t.veg) p = t.flora === 'dead' || t.name === 'stump' ? 0.02 * (0.5 + dry) * close + 0.75 * inc : (0.002 + 0.025 * dry * dry * dry) * close + inc * (0.3 + 0.55 * dry); // green wood does not light from a shell burst; in a parched country, once in a long while
+  else if (t.beh === 'explode') p = 1;
+  else if (TINDER[t.name]) p = 0.12 * close + 0.9 * inc;
+  else if (t.beh === 'wreck') p = t.flam >= 0.9 ? 0.5 * close + 0.9 * inc : (0.3 * close + 0.7 * inc) * (t.flam || 0) / 0.7;
+  else p = (0.06 * close + 0.75 * inc) * (t.flam || 0);
+  return p * (1 - 0.75 * FIRECOND.wet);
+}
+// chance, every couple of seconds, that a fire passes to a neighbour
+function spreads(t) {
+  const dry = FIRECOND.dry; let p;
+  if (t.flora || t.veg) p = t.flora === 'dead' ? 0.05 : 0.03 * dry * dry * dry;
+  else if (t.beh === 'explode') p = 0.15; else if (TINDER[t.name]) p = 0.12; else if (t.beh === 'wreck') p = 0.02; else p = 0.035 * (t.flam || 0);
+  return p * (1 - 0.8 * FIRECOND.wet);
+}
 export function ignite(x, y, z, s, dur, ref, o = {}) {
   if (ref) { if (ref.burning) return; ref.burning = true; }
   const active = FIRES.filter((f) => f.t < f.dur).length;
-  FIRES.push({ x, y, z, s, t: active > (Q.level === 'bassa' ? 25 : 80) ? dur : 0, dur, smolder: o.smolder ?? rr(180, 420), ref, af: 0, as: 0, sp: rr(0, 1.5), noFlame: !!o.noFlame, bld: o.bld || null, climb: o.bld ? rr(25, 60) : 0 });
+  FIRES.push({ x, y, z, s, t: active > (Q.level === 'bassa' ? 25 : 80) ? dur : 0, dur, smolder: o.smolder ?? rr(180, 420), ref, af: 0, as: 0, sp: rr(0, 1.5), noFlame: !!o.noFlame, bld: o.bld || null, climb: o.bld ? rr(50, 120) : 0, gen: o.gen || 0 });
 }
 function updateFires(dt) {
   let active = 0;
@@ -1607,7 +1828,7 @@ function updateFires(dt) {
     const burning = f.t < f.dur, k = burning ? Math.min(1, f.t / 2) * (f.t > f.dur - 8 ? (f.dur - f.t) / 8 : 1) : 0;
     if (burning) active++;
     if (!burning && f.t > f.dur + f.smolder) { FIRES.splice(i, 1); continue; }
-    if (f.bld && burning && (f.climb -= dt) < 0) { f.climb = rr(40, 90); if ((f.bld.fires || 0) < 6 && f.bld.st !== 'gone') igniteBuilding(f.bld, { y: f.y + f.bld.h / f.bld.floors }); }
+    if (f.bld && burning && (f.climb -= dt) < 0) { f.climb = rr(60, 140); if ((f.bld.fires || 0) < 4 && f.bld.st !== 'gone') igniteBuilding(f.bld, { y: f.y + f.bld.h / f.bld.floors }); }
     if (f.ref && !f.charred && f.t > f.dur * 0.5) { f.charred = true; charProp(f.ref, 1); if (f.ref.t.veg || (f.ref.t.flora && !SPECIES[f.ref.t.flora].shrub)) { if (f.ref.t.veg === 'palm') { if (f.ref.st < 1) f.ref.sx *= 0.8; } else f.ref.leafless = true; refreshProp(f.ref); } }
     const fr = f.noFlame ? 0 : 14 * f.s * k * budget, sr = 0.45 * (burning ? 4 * Math.sqrt(f.s) * (0.4 + 0.6 * k) : 0.6 * Math.sqrt(f.s) * Math.max(0, 1 - (f.t - f.dur) / f.smolder)) * budget;
     f.af += dt * fr; f.as += dt * sr;
@@ -1615,10 +1836,10 @@ function updateFires(dt) {
     while (f.af >= 1) { f.af--; ADD.spawn({ x: f.x + rr(-1, 1) * f.s, y: f.y + rr(-0.5, 0.8), z: f.z + rr(-1, 1) * f.s, vx: rr(-0.6, 0.6), vy: rr(2.5, 5) * Math.sqrt(f.s), vz: rr(-0.6, 0.6), life: rr(0.45, 0.95), s0: rr(1.4, 2.6) * f.s, s1: rr(0.5, 1.2) * f.s, c0: [5.5, 2.3, 0.6, 1], c1: [2, 0.4, 0.05, 0], tile: 2, drag: 1, grav: -1, wind: 0.3 }); }
     while (f.as >= 1) { f.as--; const dark = burning ? 1 : 0.6; SMK.spawn({ x: f.x + rr(-1, 1) * f.s, y: f.y + 1.5 * f.s, z: f.z + rr(-1, 1) * f.s, vx: rr(-0.8, 0.8), vy: rr(3, 6) * Math.sqrt(f.s) * (burning ? 1 : 0.6), vz: rr(-0.8, 0.8), life: rr(38, 70) * (burning ? 1 : 0.6), s0: rr(2.6, 4) * f.s, s1: rr(42, 75) * f.s, c0: [0.045 / dark + 0.02, 0.042 / dark + 0.02, 0.04 / dark + 0.02, burning ? 0.95 : 0.6], c1: [0.42, 0.42, 0.44, 0], tile: ri(0, 1), drag: 0.12, grav: -0.32, wind: 1.3 }); }
     // spreading
-    if (burning && k > 0.5) { f.sp -= dt; if (f.sp <= 0) { f.sp = rr(1.2, 2.5); const r = 5 + 4 * f.s; W.grid.query(f.x - r, f.z - r, f.x + r, f.z + r, (o) => { if (o.k !== 'p') return; const p = o.ref; if (p.burning || !p.t.flam || p.st >= 3) return; if (Math.hypot(p.x - f.x, p.z - f.z) > r) return; if (rnd() < p.t.flam * 0.18) { const c = propCenter(p, _v); ignite(c.x, c.y, c.z, p.t.veg ? 1.1 : 0.9, rr(25, 70), p); } }); } }
+    if (burning && k > 0.5 && !f.noFlame && f.gen < (FIRECOND.dry > 0.6 ? 4 : 2)) { f.sp -= dt; if (f.sp <= 0) { f.sp = rr(1.2, 2.5); const r = 4 + 3 * f.s; W.grid.query(f.x - r, f.z - r, f.x + r, f.z + r, (o) => { if (o.k !== 'p') return; const p = o.ref; if (p.burning || !p.t.flam || p.st >= 3) return; if (Math.hypot(p.x - f.x, p.z - f.z) > r) return; if (rnd() < spreads(p.t)) { const c = propCenter(p, _v); ignite(c.x, c.y, c.z, p.t.veg || p.t.flora ? 1.1 : 0.9, rr(25, 70), p, { gen: f.gen + 1 }); } }); } } /* a fire passes on only to what really burns, and not for ever */
   }
   STATE.burning = active;
-  if ((bldSpreadT -= dt) <= 0) { bldSpreadT = 1.5; for (const f of FIRES) { if (f.t >= f.dur || f.noFlame || f.s < 0.7) continue; const r = 4 + 3 * f.s; W.grid.query(f.x - r, f.z - r, f.x + r, f.z + r, (o) => { if (o.k !== 'b') return; const B = o.ref; if (B.st === 'gone' || B.st === 'sinking' || (B.fires || 0) > 5) return; if (distToBox(_v.set(f.x, f.y, f.z), o) > r || rnd() > 0.12 * f.s) return; igniteBuilding(B, f); }); } }
+  if ((bldSpreadT -= dt) <= 0) { bldSpreadT = 1.5; for (const f of FIRES) { if (f.t >= f.dur || f.noFlame || f.s < 1 || f.t < 14) continue; const r = 3 + 2.5 * f.s; W.grid.query(f.x - r, f.z - r, f.x + r, f.z + r, (o) => { if (o.k !== 'b') return; const B = o.ref; if (B.st === 'gone' || B.st === 'sinking' || (B.fires || 0) > 5) return; if (distToBox(_v.set(f.x, f.y, f.z), o) > r || rnd() > 0.02 * f.s * (B.kind === 'mud' ? 0.3 : 1) * (1 - 0.7 * FIRECOND.wet)) return; igniteBuilding(B, f); }); } } /* a wall takes a long, big fire against it before the rooms behind catch */
 }
 let bldSpreadT = 2;
 function igniteBuilding(B, from) {
@@ -1629,6 +1850,12 @@ function igniteBuilding(B, from) {
   if (FX.onBuildingFire) FX.onBuildingFire(B);
 }
 export function fireList() { return FIRES; }
+// burning fuel over an area (napalm, the fireball of a fuel-air bomb): what can burn there catches, the rest is only scorched
+export function burnArea(p, R, inc = 1) {
+  W.grid.query(p.x - R, p.z - R, p.x + R, p.z + R, (b) => { const d = distToBox(p, b); if (d > R) return;
+    if (b.k === 'p') { const P = b.ref; if (P.st >= 3 || P.burning || P.t.fixed) return; if (rnd() < catches(P.t, inc, 1 - 0.5 * d / R)) { const c = propCenter(P, _v); ignite(c.x, c.y, c.z, P.t.veg || P.t.flora ? 1.2 : 0.9, rr(30, 80), P); } else if (P.fm && rnd() < 0.5) stripCrown(P, 1, null, true); }
+    else if (b.k === 'b') { const B = b.ref; if (B.st !== 'gone' && B.st !== 'sinking' && (B.fires || 0) < 3 && rnd() < 0.3 * inc * (B.kind === 'mud' ? 0.3 : 1)) igniteBuilding(B, { y: B.y + 1 }); } });
+}
 export function ruinBuilding(b, k) {
   if (k > 0.75 || !voxelize(b)) { if (b.idx >= 0) { hideBuildingInstance(b); } b.st = 'gone'; b.box.dead = true; b.rubble += b.w * b.d * b.h * 0.1; updateRubble(b); if (b.roof) for (const p of b.roof) if (p.st < 2) { p.st = 3; p.box.dead = true; hideProp(p); } return; }
   const C = b.cells; for (let c = 0; c < C.alive.length; c++) { const j = Math.floor(c / (C.nx * C.nz)); if (rnd() < k * (0.4 + j / C.ny)) { C.alive[c] = 0; C.left--; const pool = CELLS[b.kind]; pool.mesh.setMatrixAt(C.inst[c], ZERO_M); dirty(pool.mesh, C.inst[c]); pool.free.push(C.inst[c]); } }
@@ -1652,14 +1879,15 @@ export function shrinkRubble(b, k) { if (b.rIdx === undefined || !RUB) return; R
 function distToBox(p, b) { const dx = Math.max(b.x0 - p.x, 0, p.x - b.x1), dy = Math.max(b.y0 - p.y, 0, p.y - b.y1), dz = Math.max(b.z0 - p.z, 0, p.z - b.z1); return Math.sqrt(dx * dx + dy * dy + dz * dz); }
 export function blast(p, R, o = {}) {
   if (FX.onBlast && !o.secondary) FX.onBlast(p, R, o);
-  const power = o.power ?? 1, Rq = R * 2.2;
+  const power = o.power ?? 1, Rq = R * 2.4, inc = o.inc || 0;
   W.grid.query(p.x - Rq, p.z - Rq, p.x + Rq, p.z + Rq, (b) => {
     const d = distToBox(p, b); if (d > Rq) return;
     if (b.k === 'b') { if (d < R) carve(b.ref, p, R * 0.95, power); }
-    else if (b.k === 'p') hitProp(b.ref, p, R, d, power);
+    else if (b.k === 'p') hitProp(b.ref, p, R, d, power, inc);
   });
   if (o.clean) return;
-  if (p.y - W.H(p.x, p.z) < R) scorch(p, R * 1.5);
+  if (R >= 1.8) { startWave(p, R, power, inc); if (!o.secondary && !o.nofrag) fragments(p, R, power); } /* the wave goes on past the blast; the splinters further still */
+  if (p.y - W.H(p.x, p.z) < R) scorch(p, R * 0.8); // soot close round the burst: the wider mark on the ground is thrown earth and dust, which the crater draws
   // lingering dust over the impact
   SMK.spawn({ x: p.x + rr(-R, R), y: p.y + rr(0, 2), z: p.z + rr(-R, R), vx: rr(-1, 1), vy: rr(0.4, 1.5), vz: rr(-1, 1), life: rr(50, 120), s0: R * 2, s1: R * rr(5, 8), c0: [0.6, 0.55, 0.47, 0.2], c1: [0.66, 0.61, 0.53, 0], tile: ri(0, 1), drag: 0.3, wind: 1.2 });
   STATE.haze = Math.min(1.0, STATE.haze + 0.006 * power * (o.secondary ? 0.5 : 1));
@@ -1668,12 +1896,13 @@ export function megaBlast(p, R, o = {}) {
   const list = [];
   W.grid.query(p.x - R, p.z - R, p.x + R, p.z + R, (b) => { const d = distToBox(p, b); if (d < R) list.push([d, b]); });
   list.sort((a, b) => a[0] - b[0]);
-  SHOCK.push({ p: p.clone(), R, r: 0, list, i: 0, near: 0, speed: o.speed ?? 343, power: o.power ?? 3, carve: !!o.carve });
+  SHOCK.push({ p: p.clone(), R, r: 0, t: 0, list, i: 0, near: 0, speed: o.speed ?? 343, power: o.power ?? 3, carve: !!o.carve, inc: o.inc || 0 });
+  if (R < 400) startWave(p, R * 0.45, (o.power ?? 3) * 0.6, o.inc || 0); // beyond the ground it wrecks, the wave still breaks windows, strips plaster and shakes the trees
   STATE.haze = Math.min(1.0, STATE.haze + clamp(R / 900, 0.03, 0.5));
 }
 function updateShock(dt) {
   for (let s = SHOCK.length - 1; s >= 0; s--) {
-    const S = SHOCK[s]; S.r += S.speed * dt;
+    const S = SHOCK[s]; S.t += dt; S.r = waveR(S.t, S.R * 0.25) * S.speed / 343; // faster than sound near the burst, slowing to it
     let work = 0;
     while (S.i < S.list.length && S.list[S.i][0] <= S.r && work < 90) {
       const [d, b] = S.list[S.i++]; work++; if (b.dead) continue; const k = d / S.R;
@@ -1686,10 +1915,12 @@ function updateShock(dt) {
         }
       } else if (b.k === 'p') {
         const P = b.ref; if (P.st >= 2) continue;
-        if (P.t.veg) { if (k < 0.6 || (S.R > 200 && k < 0.85)) { topple(P, S.p, 2 - k); if (k < 0.5 && rnd() < 0.4) ignite(P.x, P.y + P.sy * 0.8, P.z, 1.2, rr(30, 80), P); } }
+        if (P.t.veg || (P.t.flora && !SPECIES[P.t.flora].shrub)) { if (P.st >= 1) continue;
+          if (k < 0.6 || (S.R > 200 && k < 0.85)) { if (P.fm && k < 0.3 && rnd() < 0.35) breakTree(P, S.p, 1.5, 1, false); else topple(P, S.p, 2 - k); if (rnd() < catches(P.t, S.inc || 0, 1 - k)) ignite(P.x, P.y + treeH(P) * 0.8, P.z, 1.2, rr(30, 80), P); }
+          else stripCrown(P, k < 0.8 ? 2 : 1, S.p, rnd() > 0.08); }
         else if (P.t.fixed) { if (k < 0.5) charProp(P, 0.6); }
-        else if (S.carve) hitProp(P, S.p, S.R * 0.45, d, S.power);
-        else { P.hp = 0; hitProp(P, S.p, 1, 0, 2 - k); }
+        else if (S.carve) hitProp(P, S.p, S.R * 0.45, d, S.power, S.inc);
+        else { P.hp = 0; hitProp(P, S.p, 1, 0, 2 - k, S.inc); }
       }
     }
     if (S.i >= S.list.length) SHOCK.splice(s, 1);
@@ -1703,7 +1934,7 @@ export function shockFront(p, R, strength, speed = 343, ext = 3) {
 }
 function updateFronts(dt) {
   for (let i = FRONTS.length - 1; i >= 0; i--) {
-    const f = FRONTS[i]; f.r += f.speed * dt; if (f.r > f.max) { FRONTS.splice(i, 1); continue; }
+    const f = FRONTS[i]; f.t = (f.t || 0) + dt; f.r = waveR(f.t, f.R); if (f.r > f.max) { FRONTS.splice(i, 1); continue; }
     const fade = 1 - f.r / f.max, budget = clamp(SMK.free() / 2500, 0, 1);
     const n = Math.min(45, Math.ceil(f.r * 0.05 * Math.sqrt(f.s) * budget));
     for (let k = 0; k < n; k++) {
@@ -1724,8 +1955,8 @@ export function thermal(p, R) {
 }
 // scaled detonation: small warheads carve, large ones send a staged shockwave
 export function detonate(p, R, power = 1, o = {}) {
-  if (R < 12) { blast(p, R, { power }); return; }
-  megaBlast(p, R, { speed: o.speed ?? 343, power, carve: R < 90 });
+  if (R < 12) { blast(p, R, { power, inc: o.inc || 0 }); return; }
+  megaBlast(p, R, { speed: o.speed ?? 343, power, carve: R < 90, inc: o.inc || 0 });
   scorch(p, Math.min(R * 0.6, 120));
 }
 
@@ -1747,11 +1978,14 @@ function testHit(b, x, y, z) {
 // battle: the simulation decided a building is gone (shelled flat, stormed and burnt out): bring the real one down
 export function knockDown(b, p) { if (!b || b.st === 'gone' || b.st === 'sinking' || b.blk) return; const q = p || new THREE.Vector3(b.x, b.y + 2, b.z); if (b.cells || voxelize(b)) collapseAll(b, q); else cheapCollapse(b, q); }
 export function hitWorld(x, y, z) { return W.grid ? W.grid.hit(x, y, z, testHit) : null; }
+// take things back out of the world before it is made final (a tree that turned out to stand inside a house or on a road)
+export function dropProps(set) { if (!set || !set.size) return 0; for (const p of set) { p.box.dead = true; p.st = 3; if (p.parent && p.parent.roof) { const i = p.parent.roof.indexOf(p); if (i >= 0) p.parent.roof.splice(i, 1); } }
+  for (const k in SETS) { const a = SETS[k]; let w = 0; for (let i = 0; i < a.length; i++) if (!set.has(a[i])) a[w++] = a[i]; a.length = w; } let w = 0; for (let i = 0; i < PROPS.length; i++) if (!set.has(PROPS[i])) PROPS[w++] = PROPS[i]; const n = PROPS.length - w; PROPS.length = w; return n; }
 
 /* =================== per-frame =================== */
 export function update(dt) {
   for (let i = QUEUE.length - 1; i >= 0; i--) { const q = QUEUE[i]; q.t -= dt; if (q.t <= 0) { QUEUE.splice(i, 1); q.fn(); } }
-  updateShock(dt); updateFronts(dt); updateAnim(dt); updateSink(dt); updateFires(dt); updateFalling(dt); updateChunks(dt); updateWeak(dt); updateClouds(dt);
+  updateShock(dt); updateWaves(dt); updateFronts(dt); updateAnim(dt); updateTops(dt); updateSink(dt); updateFires(dt); updateFalling(dt); updateChunks(dt); updateWeak(dt); updateClouds(dt);
   for (let i = SINKP.length - 1; i >= 0; i--) { const s = SINKP[i]; s.t += dt; s.p.y -= dt * 0.25; if (s.t > 10) SINKP.splice(i, 1); refreshProp(s.p); }
   if (DEB) {
     const sub = dt > 1 / 45 ? 2 : 1, h = dt / sub;
