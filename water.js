@@ -1,8 +1,9 @@
 // water.js — sea and rivers: depth-tinted colour, two layers of moving ripples, sky reflection with Fresnel, sun glitter,
-// and waves that roll in and break as foam along every shore (from the real depth of the terrain under the water).
+// and gentle waves that come in to every shore: they show as the water shoals, curl white where it is shallow, leave lace
+// behind them and slide up the sand and back (drawn from a fine map of how far each patch of water lies from dry land).
 // Explosions and falling debris start ring waves: their height comes from the energy released, they slow down and grow
 // as the water gets shallow, and a big one runs up the shore and floods the low ground behind it.
-import { THREE, V3, W, tex, sky, sun, sunFar, sunDir, FOG_GLSL, fogUniforms, syncFog, SSR_GLSL, ssrUniforms } from './engine.js';
+import { THREE, V3, W, Q, tex, sky, sun, sunFar, sunDir, FOG_GLSL, fogUniforms, syncFog, SSR_GLSL, ssrUniforms } from './engine.js';
 
 const NW = 8, NS = 8;
 // ships under way, filled by the game every frame: { x, z, fx, fz, speed, len, wid }. The water draws their wakes.
@@ -35,7 +36,8 @@ float etaW(vec4 a, vec4 b, vec2 p){ float age = uTime - a.z; if (a.w <= 0.0 || a
 float etaAll(vec2 p){ float e = 0.0; for (int i = 0; i < ${NW}; i++) e += etaW(uWa[i], uWb[i], p); return e; }
 vec2 dTex(vec2 p){ vec2 uv = (p + uHalf) / (2.0 * uHalf); return texture2D(tD, clamp(uv, 0.0, 1.0)).rg; }
 float shoalF(float depth){ return clamp(pow(40.0 / max(depth, 1.0), 0.25), 1.0, 2.4); }
-float inland(float e, float dist){ return clamp(1.0 - dist / max(1.0, abs(e) * 120.0), 0.0, 1.0); }`;
+float inland(float e, float dist){ return clamp(1.0 - dist / max(1.0, abs(e) * 120.0), 0.0, 1.0); }
+float shArc(vec2 p){ return sin(dot(p, vec2(0.013, 0.009)) + 1.3) * 0.33 + sin(dot(p, vec2(-0.007, 0.016))) * 0.27; }`; // shArc: the wave does not reach the whole beach at the same moment
 
 export function makeWater(M, H) {
   const N = 512, S = M.size, half = S / 2, data = new Uint8Array(N * N * 4), depth = new Float32Array(N * N), dist = new Float32Array(N * N), cell = S / N;
@@ -47,19 +49,38 @@ export function makeWater(M, H) {
   for (let k = 0; k < N * N; k++) data[k * 4 + 1] = Math.round(Math.min(2550, dist[k]) / 10);
   Object.assign(WAVES, { list: [], t: 0, N, S, depth, dist, cap: Math.min(45, Math.sqrt(9.81 * Math.max(8, M.seaDepth || 30))) });
   const dt = new THREE.DataTexture(data, N, N); dt.magFilter = dt.minFilter = THREE.LinearFilter; dt.needsUpdate = true;
+  // The shore, finely: how far each patch of water lies from dry land (0-64 m), on a grid four times finer than the depth map (twice on a
+  // phone). The ground is asked its height only along the coasts; where a cell of water touches land, the distance to the waterline is
+  // worked out from the two heights, so the line does not jump from cell to cell.
+  const N2 = Q.hi ? 2048 : 1024, f2 = N2 / N, c2 = S / N2, SMAX = 64, sd = new Float32Array(N2 * N2), hf = new Float32Array(N2 * N2);
+  { const mix = new Uint8Array(N * N); // coarse cells with both land and water round them: only there is the fine work done
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { let wet = 0, dry = 0; for (let b = -1; b <= 1; b++) for (let a2 = -1; a2 <= 1; a2++) { const I = i + a2, J = j + b; if (I < 0 || J < 0 || I >= N || J >= N) continue; if (depth[J * N + I] > 0) wet++; else dry++; } if (wet && dry) mix[j * N + i] = 1; }
+    for (let j = 0; j < N2; j++) for (let i = 0; i < N2; i++) { const k = j * N2 + i, kc = Math.floor(j / f2) * N + Math.floor(i / f2); if (mix[kc]) hf[k] = H((i + 0.5) / N2 * S - half, (j + 0.5) / N2 * S - half); else hf[k] = depth[kc] > 0 ? -9 : 9; }
+    // signed: metres from the waterline, positive out on the water, negative up on the land. Signed, so that between a cell of sand and
+    // a cell of water the value passes through zero exactly where the waterline is, and the foam sits on it.
+    for (let j = 0; j < N2; j++) for (let i = 0; i < N2; i++) { const k = j * N2 + i, h = hf[k], wet = h < 0; let d = 1e3;
+      if (i > 0 && (hf[k - 1] < 0) !== wet) d = Math.min(d, c2 * h / (h - hf[k - 1])); if (i < N2 - 1 && (hf[k + 1] < 0) !== wet) d = Math.min(d, c2 * h / (h - hf[k + 1])); if (j > 0 && (hf[k - N2] < 0) !== wet) d = Math.min(d, c2 * h / (h - hf[k - N2])); if (j < N2 - 1 && (hf[k + N2] < 0) !== wet) d = Math.min(d, c2 * h / (h - hf[k + N2])); sd[k] = wet ? d : -d; }
+    const a2 = c2, b2 = c2 * 1.4142, relax = (k, n, w) => { const v = sd[k], q = sd[n]; if (v > 0) { if (q > 0 && q + w < v) sd[k] = q + w; } else if (q <= 0 && q - w > v) sd[k] = q - w; };
+    for (let j = 0; j < N2; j++) for (let i = 0; i < N2; i++) { const k = j * N2 + i; if (i > 0) relax(k, k - 1, a2); if (j > 0) { relax(k, k - N2, a2); if (i > 0) relax(k, k - N2 - 1, b2); if (i < N2 - 1) relax(k, k - N2 + 1, b2); } }
+    for (let j = N2 - 1; j >= 0; j--) for (let i = N2 - 1; i >= 0; i--) { const k = j * N2 + i; if (i < N2 - 1) relax(k, k + 1, a2); if (j < N2 - 1) { relax(k, k + N2, a2); if (i < N2 - 1) relax(k, k + N2 + 1, b2); if (i > 0) relax(k, k + N2 - 1, b2); } } }
+  const sdat = new Uint8Array(N2 * N2); for (let k = 0; k < N2 * N2; k++) sdat[k] = Math.round((Math.max(-16, Math.min(SMAX, sd[k])) + 16) / 80 * 255);
+  const st = new THREE.DataTexture(sdat, N2, N2, THREE.RedFormat); st.magFilter = st.minFilter = THREE.LinearFilter; st.unpackAlignment = 1; st.needsUpdate = true;
+  const seaK = M.waterKind === 'costa' ? 1 : M.waterKind === 'lago' ? 0.5 : M.waterKind === 'fiume' ? 0 : M.water === true && M.id !== 'fiume' && M.id !== 'periferia' ? 1 : 0; // the open sea, a lake, a river
   const nm = tex('waterN');
   const uWa = [], uWb = []; for (let i = 0; i < NW; i++) { uWa.push(new THREE.Vector4()); uWb.push(new THREE.Vector4(1, 1, 1, 1)); }
   const uSa = [], uSb = []; for (let i = 0; i < NS; i++) { uSa.push(new THREE.Vector4()); uSb.push(new THREE.Vector4()); }
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: true,
-    uniforms: Object.assign(ssrUniforms(), { tN: { value: nm }, tD: { value: dt }, uHalf: { value: half }, uTime: { value: 0 }, uSun: { value: new V3() }, uSunC: { value: new THREE.Color() }, uAmbW: { value: 1 }, uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSea: { value: M.water === true && M.id !== 'fiume' && M.id !== 'periferia' ? 1 : 0 }, uWa: { value: uWa }, uWb: { value: uWb }, uSa: { value: uSa }, uSb: { value: uSb }, uCsh: { value: new V3() } }, fogUniforms()),
+    uniforms: Object.assign(ssrUniforms(), { tN: { value: nm }, tD: { value: dt }, uHalf: { value: half }, uTime: { value: 0 }, uSun: { value: new V3() }, uSunC: { value: new THREE.Color() }, uAmbW: { value: 1 }, uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSea: { value: seaK }, tS: { value: st }, uSN: { value: N2 }, uWa: { value: uWa }, uWb: { value: uWb }, uSa: { value: uSa }, uSb: { value: uSb }, uCsh: { value: new V3() } }, fogUniforms()),
     vertexShader: `${WAVE_GLSL}
-    varying vec3 vWP; varying float vEta;
+    uniform sampler2D tS; uniform float uSea; varying vec3 vWP; varying float vEta;
     void main(){ vec4 w = modelMatrix * vec4(position, 1.0); float e = etaAll(w.xz); vec2 dd = dTex(w.xz); float depth = dd.r * 40.0, dist = dd.g * 2550.0;
       e *= shoalF(depth); if (depth < 0.05) e *= inland(e, dist);
-      w.y += e; vEta = e; vWP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      float sdv = max(0.0, texture2D(tS, clamp((w.xz + uHalf) / (2.0 * uHalf), 0.0, 1.0)).r * 80.0 - 16.0);   // the backwash: near the shore the whole surface rises a hand's breadth as each wave arrives and sinks as it drains
+      float swl = 0.055 * mix(0.3, 1.0, uSea) * (1.0 - smoothstep(0.0, 62.0, sdv)) * cos(6.2832 * (1.0 / 6.0 + uTime / 5.5 + shArc(w.xz) - 0.2));
+      w.y += e + swl; vEta = e; vWP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: SSR_GLSL + `
-uniform sampler2D tN; uniform float uSea, uAmbW; uniform vec3 uSun, uSunC, uTop, uHor, uCsh; uniform vec4 uSa[${NS}]; uniform vec4 uSb[${NS}]; varying vec3 vWP; varying float vEta;
+uniform sampler2D tN, tS; uniform float uSea, uAmbW, uSN; uniform vec3 uSun, uSunC, uTop, uHor, uCsh; uniform vec4 uSa[${NS}]; uniform vec4 uSb[${NS}]; varying vec3 vWP; varying float vEta;
     float cshH(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     float cshN(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f); return mix(mix(cshH(i), cshH(i + vec2(1, 0)), u.x), mix(cshH(i + vec2(0, 1)), cshH(i + vec2(1, 1)), u.x), u.y); }
     float cloudSh(vec3 wp){ if (uCsh.x < 0.02) return 1.0; vec3 q = wp + uSun * ((2100.0 - wp.y) / max(uSun.y, 0.07)); vec2 p = q.xz * 0.00035 * uCsh.z + vec2(uCsh.y * 0.004, uCsh.y * 0.0015);
@@ -86,6 +107,15 @@ uniform sampler2D tN; uniform float uSea, uAmbW; uniform vec3 uSun, uSunC, uTop,
       vec2 dd = texture2D(tD, clamp(uv, 0.0, 1.0)).rg; float depth = mix(40.0, dd.r * 40.0, inside);
       vec2 p = vWP.xz;
       vec3 n1 = texture2D(tN, p / 41.0 + uTime * vec2(0.011, 0.006)).xyz * 2.0 - 1.0, n2 = texture2D(tN, p / 13.0 - uTime * vec2(0.016, 0.012)).xyz * 2.0 - 1.0, n3 = texture2D(tN, p / 4.3 + uTime * vec2(-0.03, 0.02)).xyz * 2.0 - 1.0;
+      // --- the shore: how far it is, which way it lies, and the wave that is passing here now ---
+      float kS = mix(0.3, 1.0, uSea); vec2 suv = clamp(uv, 0.0, 1.0), se = vec2(1.0 / uSN, 0.0);
+      float sd = mix(64.0, texture2D(tS, suv).r * 80.0 - 16.0, inside);
+      vec2 sgr = vec2(texture2D(tS, suv + se.xy).r - texture2D(tS, suv - se.xy).r, texture2D(tS, suv + se.yx).r - texture2D(tS, suv - se.yx).r); float sgl = length(sgr); vec2 toSea = sgl > 1e-4 ? sgr / sgl : vec2(0.0);
+      float sdw = sd / kS + n1.y * 1.3 + n2.x * 0.6;                                                    // a little ragged: no crest is a ruled line
+      float sq = pow(max(sdw, 0.0) + 1.0, 0.8), sph = sq / 6.0 + uTime / 5.5 + shArc(p) + n1.x * 0.05, sc = fract(sph);   // crests bunch up as they come in; one every five or six seconds
+      float snear = (1.0 - smoothstep(26.0, 54.0, sdw)) * step(1e-4, sgl), sbrk = 1.0 - smoothstep(8.0, 21.0, sdw); // where the waves show, where they break
+      float sfront = smoothstep(0.80, 0.965, sc) * (1.0 - smoothstep(0.985, 1.0, sc)), sback = 1.0 - smoothstep(0.0, 0.55, sc);
+      vec2 swN = -toSea * (sfront * 1.5 - sback * 0.45) * snear * (1.0 - 0.6 * sbrk) * (0.4 + 0.6 * kS);
       // slopes of the explosion waves, and the foam they carry
       float eps = 0.8, e0 = etaAll(p), ex = etaAll(p + vec2(eps, 0.0)), ez = etaAll(p + vec2(0.0, eps)); float sh = shoalF(depth);
       vec2 g = vec2(ex - e0, ez - e0) / eps * sh; float wfoam = 0.0, young = 0.0;
@@ -93,31 +123,39 @@ uniform sampler2D tN; uniform float uSea, uAmbW; uniform vec3 uSun, uSunC, uTop,
         young += exp(-age / 5.0) * smoothstep(b.x * 1.6, b.x * 0.2, d) * min(1.0, a.w * 2.0); }
       wfoam = smoothstep(0.12, 0.45, length(g)) + smoothstep(0.4, 1.6, e0 * sh) * (1.0 - smoothstep(4.0, 14.0, depth)) + young;
       float br0 = n2.z * 0.5 + 0.5, cd = length(cameraPosition - vWP), kd = 1.0 - 0.75 * smoothstep(120.0, 1400.0, cd); vec4 wk = wakes(p, br0); float csh = cloudSh(vWP);
-      vec2 sw = uSea > 0.5 ? (1.0 - smoothstep(250.0, 1600.0, cd)) * vec2(0.6, 0.8) * cos(dot(p, vec2(0.6, 0.8)) * 0.085 - uTime * 0.9 + n1.x * 1.6) * 0.11 + (1.0 - smoothstep(250.0, 1600.0, cd)) * vec2(-0.45, 0.89) * cos(dot(p, vec2(-0.45, 0.89)) * 0.052 - uTime * 0.7 + n1.y * 1.2) * 0.1 : vec2(0.0); /* long swell under the ripples */
-      vec3 N = normalize(vec3((n1.x + n2.x * 0.7 + n3.x * 0.35) * kd + sw.x - g.x * 2.6 - wk.z * 2.2, 2.9, (n1.y + n2.y * 0.7 + n3.y * 0.35) * kd + sw.y - g.y * 2.6 - wk.w * 2.2));
+      vec2 sw = uSea > 0.75 ? (1.0 - smoothstep(250.0, 1600.0, cd)) * vec2(0.6, 0.8) * cos(dot(p, vec2(0.6, 0.8)) * 0.085 - uTime * 0.9 + n1.x * 1.6) * 0.11 + (1.0 - smoothstep(250.0, 1600.0, cd)) * vec2(-0.45, 0.89) * cos(dot(p, vec2(-0.45, 0.89)) * 0.052 - uTime * 0.7 + n1.y * 1.2) * 0.1 : vec2(0.0); /* long swell under the ripples */
+      vec3 N = normalize(vec3((n1.x + n2.x * 0.7 + n3.x * 0.35) * kd + sw.x - g.x * 2.6 - wk.z * 2.2 + swN.x * 1.3, 2.9, (n1.y + n2.y * 0.7 + n3.y * 0.35) * kd + sw.y - g.y * 2.6 - wk.w * 2.2 + swN.y * 1.3));
       vec3 V = normalize(cameraPosition - vWP); float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
       vec3 R = reflect(-V, N); vec3 skyc = mix(uHor, uTop, clamp(R.y * 1.6, 0.0, 1.0));
       float sp = (pow(max(dot(R, uSun), 0.0), 900.0) * 6.0 + pow(max(dot(R, uSun), 0.0), 60.0) * 0.12) * csh;
-      vec3 deep = uSea > 0.5 ? vec3(0.015, 0.07, 0.11) : vec3(0.03, 0.07, 0.06), shallow = uSea > 0.5 ? vec3(0.09, 0.33, 0.33) : vec3(0.18, 0.22, 0.16);
+      vec3 deep = mix(vec3(0.03, 0.07, 0.06), vec3(0.015, 0.07, 0.11), uSea), shallow = mix(vec3(0.18, 0.22, 0.16), vec3(0.09, 0.33, 0.33), uSea);
       vec3 body = mix(shallow, deep, smoothstep(0.0, 14.0, depth)) * uAmbW * (0.62 + 0.38 * csh);
+      { float shl = 1.0 - smoothstep(0.0, 24.0 * kS, sd); vec3 pale = mix(mix(vec3(0.24, 0.27, 0.18), vec3(0.34, 0.33, 0.24), 1.0 - smoothstep(0.0, 5.0 * kS, sd)), mix(vec3(0.16, 0.4, 0.37), vec3(0.4, 0.45, 0.36), 1.0 - smoothstep(0.0, 6.0 * kS, sd)), uSea);
+        body = mix(body, pale * uAmbW * (0.62 + 0.38 * csh), shl * 0.6); }                                   /* the last metres before the sand: the bottom shows through, pale and warm */
+      body *= 1.0 - 0.16 * sfront * snear * (1.0 - sbrk);                                                     /* the steep face of a wave about to break is in its own shade */
       body += vec3(0.02, 0.13, 0.12) * uSunC.g * csh * smoothstep(0.1, 0.5, length(N.xz)) * (0.4 + 0.6 * pow(max(dot(-V, uSun) * 0.5 + 0.5, 0.0), 3.0));   /* light coming through the steep faces of the waves */
       body = mix(body, vec3(0.2, 0.5, 0.5) * uAmbW * (0.6 + 0.4 * csh), min(0.4, wk.y * (0.16 + 0.26 * br0)));                                                          /* the pale green road a ship leaves */
       skyc = ssr(vWP, normalize(vec3(R.x, max(R.y, 0.02), R.z)), skyc);
       vec3 col = mix(body, skyc, fres) + uSunC * sp;
-      // waves rolling in and breaking on the shore
-      float br = n2.z * 0.5 + 0.5;
-      float band = sin(depth * 1.5 - uTime * 1.25 + n1.x * 1.8) * 0.5 + 0.5;
-      float surf = (1.0 - smoothstep(0.0, uSea > 0.5 ? 5.0 : 1.5, depth)) * smoothstep(0.72, 0.94, band) * smoothstep(0.25, 0.6, br);
-      float wash = (1.0 - smoothstep(0.0, uSea > 0.5 ? 0.9 : 0.35, depth)) * (0.55 + 0.45 * sin(uTime * 0.8 + n3.x * 2.0));
+      // waves coming in to the shore: the white lip where one breaks, the lace it leaves behind, the sheet that slides up the sand and drains back
       vec3 nb = texture2D(tN, p / 173.0 + uTime * vec2(0.004, 0.002)).xyz * 2.0 - 1.0;
-      float caps = uSea > 0.5 ? smoothstep(0.5, 0.78, n1.x * 0.7 + nb.x * 0.9 + n2.y * 0.35) * smoothstep(0.45, 0.75, br) * 0.6 * smoothstep(8.0, 30.0, depth) * (1.0 - 0.7 * smoothstep(300.0, 2500.0, cd)) : 0.0; /* scattered whitecaps, in patches where the wind gusts */
-      float foam = clamp(surf + wash + caps + wfoam * (0.6 + 0.4 * br) + wk.x, 0.0, 1.0);
+      float lace = smoothstep(-0.1, 0.28, n2.x * 0.9 + n3.y * 0.85 + n1.y * 0.3), lace2 = smoothstep(-0.22, 0.2, n3.x + n2.y * 0.6);   // foam has holes in it
+      float sseg = smoothstep(-0.35, 0.2, 0.55 * sin(dot(p, vec2(0.071, 0.043)) + floor(sph) * 2.4) + 0.55 * sin(dot(p, vec2(-0.05, 0.083)) - floor(sph) * 1.7) + nb.y * 1.6);   // a crest does not break along its whole length at once
+      float curl = smoothstep(0.85, 0.975, sc) * (1.0 - smoothstep(0.99, 1.0, sc));
+      float trail = (1.0 - smoothstep(0.0, 0.3 + 0.3 * sbrk, sc)) * lace * (0.55 + 0.45 * lace2);
+      float surf = sbrk * smoothstep(0.4, 2.5, sdw) * sseg * (curl * (0.55 + 0.4 * lace2) + trail * 0.5);
+      float c0 = fract(1.0 / 6.0 + uTime / 5.5 + shArc(p)), pulse = 1.0 - smoothstep(0.0, 0.6, c0), runW = (1.5 + 2.8 * pulse) * (0.4 + 0.6 * kS);   // a wave has just arrived: the sheet is at its widest, then it drains
+      float swash = (1.0 - smoothstep(runW * 0.25, runW, sd)) * (0.16 + 0.7 * lace2 * lace2) * (0.4 + 0.6 * pulse);
+      float edge = (1.0 - smoothstep(0.1, 0.7 + 0.8 * kS, sd)) * (0.55 + 0.45 * lace2);
+      float br = lace;
+      float caps = uSea > 0.75 ? smoothstep(0.62, 0.88, n1.x * 0.7 + nb.x * 0.9 + n2.y * 0.35) * lace * 0.4 * smoothstep(8.0, 30.0, depth) * (1.0 - 0.7 * smoothstep(300.0, 2500.0, cd)) : 0.0; /* a few scattered whitecaps where the wind gusts */
+      float foam = clamp((surf + swash + edge) * inside + caps + wfoam * (0.6 + 0.4 * br) + wk.x, 0.0, 1.0);
       col = mix(col, vec3(0.86, 0.9, 0.92) * uAmbW * (0.7 + 0.3 * csh), foam);
       // water running over the land: muddy, churned, full of foam
       float flood = (1.0 - step(0.05, depth)) * inside * step(0.3, vEta);
       col = mix(col, mix(vec3(0.36, 0.31, 0.24), vec3(0.8, 0.8, 0.76), smoothstep(0.3, 0.8, br)) * uAmbW, flood * 0.75);
       col = applyFog(col, vWP, 1.0);
-      gl_FragColor = vec4(col, max(mix(0.72, 0.96, smoothstep(0.0, 3.0, depth)) + foam * 0.3, flood * 0.95));
+      gl_FragColor = vec4(col, max(mix(0.34, mix(0.72, 0.96, smoothstep(0.0, 3.0, depth)), smoothstep(0.0, 10.0 * kS, sd)) + foam * 0.55, flood * 0.95)); /* clear over the sand at the very edge */
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,

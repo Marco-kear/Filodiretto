@@ -542,7 +542,7 @@ function placeCar(c, dt) {
   const lane = E.lane * (((c.ln || 0) % E.lanes) + 0.5), tx = E.ax + E.dx * c.s + rx * lane, tz = E.az + E.dz * c.s + rz * lane;
   // the drawn car follows its lane point with a little inertia, so it rounds corners instead of jumping between segments
   if (c.rx === undefined || Math.hypot(tx - c.rx, tz - c.rz) > 9 || dt <= 0) { c.rx = tx; c.rz = tz; c.yaw = Math.atan2(E.dx * c.dir, E.dz * c.dir); }
-  else { const k = Math.min(1, dt * 5), px = c.rx, pz = c.rz; c.rx += (tx - c.rx) * k; c.rz += (tz - c.rz) * k; const mx = c.rx - px, mz = c.rz - pz;
+  else { const k = Math.min(1, dt * Math.max(c.v || 0, 0) / 3.2), px = c.rx, pz = c.rz; c.rx += (tx - c.rx) * k; c.rz += (tz - c.rz) * k; const mx = c.rx - px, mz = c.rz - pz; /* the car is drawn three metres behind its point on the lane and steers for it: round a corner that makes an arc; standing still, it stands still */
     const want = mx * mx + mz * mz > 1e-4 ? Math.atan2(mx, mz) : Math.atan2(E.dx * c.dir, E.dz * c.dir); let d = want - c.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); c.yaw += d * Math.min(1, dt * 7); }
   c.x = c.rx; c.z = c.rz; { const h = W.H(c.x, c.z), g = W.groundY ? W.groundY(c.x, c.z) : h; c.y = g === h ? h + (E.main ? 0.13 : 0.1) : g; } /* a car is on its road by definition: no need to search which road lies under it */
   c.q.setFromAxisAngle(UP, c.yaw);
@@ -563,14 +563,17 @@ function stepCars(dt0) {
     else {
       let lim = c.vmax; const a = c.ahead; if (a) { const gap = Math.abs(a.s - c.s) - (a.len + c.len) / 2; if (gap < 4) lim = 0; else if (gap < 18) lim = Math.min(lim, a.v * 0.9 + (gap - 4) * 0.25); }
       const E = c.E, toEnd = c.dir > 0 ? E.len - c.s : c.s, N = NODES[c.dir > 0 ? E.b : E.a];
+      // the driver knows where he will turn before he gets there, and slows for it: gently for a bend, to a crawl to turn back
+      if (toEnd < 28 && c.nE === undefined) { const at = c.dir > 0 ? E.b : E.a; let [F, d2] = nextEdge(E, at, true); if (F.block) { const [F2, d3] = nextEdge(E, at, true); if (!F2.block) { F = F2; d2 = d3; } } if (F.w < 8) { F = E; d2 = -c.dir; } c.nE = F; c.nD = d2; c.nC = (E.dx * c.dir) * (F.dx * d2) + (E.dz * c.dir) * (F.dz * d2); }
+      if (c.nE !== undefined && c.nC < 0.92) lim = Math.min(lim, (c.nC < -0.5 ? 1.6 : c.nC < 0.5 ? 3.8 : 7) + toEnd * 0.4);
       if (N.tl && toEnd < 13 && toEnd > 2.5 && !c.service) { const ew = Math.abs(E.dx) > Math.abs(E.dz), ph = Math.floor((LIFE.time + N.off) / 16) % 2; if ((ph === 0) !== ew || ((LIFE.time + N.off) % 16) > 14) lim = Math.min(lim, (toEnd - 3) * 0.6); }
       const wl = WRECKS.get(E.i * 2 + (c.dir > 0 ? 1 : 0));
-      if (wl) for (const ws of wl) { const gap = (ws - c.s) * c.dir - c.len / 2 - 2.5; if (gap > -1 && gap < 35) { lim = Math.min(lim, Math.max(0, (gap - 2) * 0.45)); if (c.v < 0.3) { c.wait = (c.wait || 0) + dt; if (c.wait > (c.waitMax || (c.waitMax = rr(6, 25)))) { c.dir = -c.dir; c.wait = 0; c.waitMax = 0; } } } }
-      if (E.block) { const gap = c.dir > 0 ? E.block.s0 - c.s : c.s - E.block.s1; if (gap > -2 && gap < 30) { lim = Math.min(lim, Math.max(0, (gap - 4) * 0.5)); if (c.v < 0.3) { c.wait = (c.wait || 0) + dt; if (c.wait > rr(15, 45)) { c.dir = -c.dir; c.wait = 0; } } } }
+      if (wl) for (const ws of wl) { const gap = (ws - c.s) * c.dir - c.len / 2 - 2.5; if (gap > -1 && gap < 35) { lim = Math.min(lim, Math.max(0, (gap - 2) * 0.45)); if (c.v < 0.3) { c.wait = (c.wait || 0) + dt; if (c.wait > (c.waitMax || (c.waitMax = rr(6, 25)))) { c.dir = -c.dir; c.nE = undefined; c.wait = 0; c.waitMax = 0; } } } }
+      if (E.block) { const gap = c.dir > 0 ? E.block.s0 - c.s : c.s - E.block.s1; if (gap > -2 && gap < 30) { lim = Math.min(lim, Math.max(0, (gap - 4) * 0.5)); if (c.v < 0.3) { c.wait = (c.wait || 0) + dt; if (c.wait > rr(15, 45)) { c.dir = -c.dir; c.nE = undefined; c.wait = 0; } } } }
       c.v += clamp(lim - c.v, -9 * dt, 3 * dt);
     }
     c.s += c.v * c.dir * dt;
-    if (c.s > c.E.len || c.s < 0) { const at = c.s > c.E.len ? c.E.b : c.E.a; let [F, d] = nextEdge(c.E, at, true); if (F.block) { const [F2, d2] = nextEdge(c.E, at, true); if (!F2.block) { F = F2; d = d2; } } const over = c.s > c.E.len ? c.s - c.E.len : -c.s; c.E = F.w >= 8 ? F : c.E; c.dir = F.w >= 8 ? d : -c.dir; c.s = c.dir > 0 ? Math.min(over, c.E.len) : Math.max(0, c.E.len - over); }
+    if (c.s > c.E.len || c.s < 0) { const at = c.s > c.E.len ? c.E.b : c.E.a; let F, d; if (c.nE !== undefined && !c.nE.block) { F = c.nE; d = c.nD; } else { [F, d] = nextEdge(c.E, at, true); if (F.block) { const [F2, d2] = nextEdge(c.E, at, true); if (!F2.block) { F = F2; d = d2; } } if (F.w < 8) { F = c.E; d = c.s > c.E.len ? -1 : 1; } } c.nE = undefined; const over = c.s > c.E.len ? c.s - c.E.len : -c.s; c.E = F; c.dir = d; c.s = c.dir > 0 ? Math.min(over, c.E.len) : Math.max(0, c.E.len - over); }
     placeCar(c, dt);
   }
 }

@@ -13,7 +13,7 @@ import * as SVC from './services.js';
 import { makeWater, WAVES, WAKES, addWave, waveAmp, etaAt, depthAt, coastDist, shoal } from './water.js';
 import { buildNature } from './nature.js';
 import { buildRoads } from './roads.js';
-import { dressTown, tidyWorld, onRoad, nearHouse } from './town.js';
+import { dressTown, tidyWorld, onRoad, nearHouse, inClearing } from './town.js';
 import { initAir, updateAir } from './air.js';
 import { AIRT, initTraffic, updateTraffic, hitAir, damageAir, callRecon, makeAlly } from './traffic.js';
 import * as CAR from './career.js';
@@ -277,8 +277,9 @@ class Veh {
     this.obj.position.set(x, (pf + pb) / 2, z); this.obj.rotation.set(Math.atan2(pb - pf, L * 2), this.heading, 0);
   }
   place(dt) {
-    const [x, z, dx, dz] = this.path.at(Math.max(0, this.s)); const hd = Math.atan2(dx, dz);
-    if (this.heading === null) this.heading = hd; else { const df = Math.atan2(Math.sin(hd - this.heading), Math.cos(hd - this.heading)); this.heading += df * Math.min(1, dt * 2.5); }
+    const s0 = Math.max(0, this.s), [x, z, dx, dz] = this.path.at(s0); let hd = Math.atan2(dx, dz);
+    if (!this.d.naval && this.path.len > this.d.len * 2) { const L = this.d.len * 0.36, f = this.path.at(Math.min(this.path.len, s0 + L)), b = this.path.at(Math.max(0, s0 - L)); if (Math.hypot(f[0] - b[0], f[1] - b[1]) > 0.5) hd = Math.atan2(f[0] - b[0], f[1] - b[1]); } // the body lies along the line between its axles: it takes a bend as a vehicle does, without swinging late or sliding
+    if (this.heading === null) this.heading = hd; else { const df = Math.atan2(Math.sin(hd - this.heading), Math.cos(hd - this.heading)); this.heading += df * Math.min(1, dt * (this.d.naval ? 2.5 : 6)); }
     this.placeAt(x, z);
   }
   update(dt) {
@@ -1631,9 +1632,9 @@ function buildForest(M, cam, group, roadDist) {
     const x = cam.x + gx + rr(-5.5, 5.5), z = cam.z + gz + rr(-5.5, 5.5), d = Math.hypot(x - cam.x, z - cam.z); if (d > R || (d < 150 && !tac)) continue; /* the post keeps a clear field of fire */
     const fa = FOREST.at(x, z); if (fa < 0.38) continue; // il margine del bosco si dirada: alberi sparsi dove la densità cala
     if (fa < 0.6 ? rr(0, 1) > (fa - 0.38) / 0.22 * 0.7 : (FOREST.at(x + 22, z) < 0.3 || FOREST.at(x - 22, z) < 0.3 || FOREST.at(x, z + 22) < 0.3 || FOREST.at(x, z - 22) < 0.3) && rr(0, 1) > 0.5) continue;
-    if (roadDist && roadDist(x, z) < 22) continue; const y = W.H(x, z); if (W.hasWater && y < 1.5) continue; if (W.grid.hit(x, y + 1, z, () => true)) continue; if (onRoad(x, z, 2.2) || nearHouse(x, z, 3.5)) continue; // né sulle vie e sui viottoli, né addosso ai muri
+    if (roadDist && roadDist(x, z) < 22) continue; const y = W.H(x, z); if (W.hasWater && y < 1.5) continue; if (W.grid.hit(x, y + 1, z, () => true)) continue; if (onRoad(x, z, 2.2) || nearHouse(x, z, 3.5) || inClearing(x, z)) continue; // né sulle vie e sui viottoli, né addosso ai muri
     pts.push([x, y, z, d + rr(0, R * 0.5)]);
-    if (lvl !== 'bassa' && fa >= 0.6 && rr(0, 1) < 0.4) { const a = rr(0, 6.283), r = rr(3, 5.5), X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; if (!onRoad(X, Z, 1.6) && !nearHouse(X, Z, 2.5) && !W.grid.hit(X, W.H(X, Z) + 1, Z, () => true)) pts.push([X, W.H(X, Z), Z, d + rr(0, R * 0.5) + 200, 1]); } } // sottobosco: alberi giovani tra i grandi
+    if (lvl !== 'bassa' && fa >= 0.6 && rr(0, 1) < 0.4) { const a = rr(0, 6.283), r = rr(3, 5.5), X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; if (!onRoad(X, Z, 1.6) && !nearHouse(X, Z, 2.5) && !inClearing(X, Z) && !W.grid.hit(X, W.H(X, Z) + 1, Z, () => true)) pts.push([X, W.H(X, Z), Z, d + rr(0, R * 0.5) + 200, 1]); } } // sottobosco: alberi giovani tra i grandi
   if (!pts.length) return;
   const MX = tac ? Math.round(MAX * 3.8) : Math.round(MAX * 1.3); if (pts.length > MX) { pts.sort((a, b) => a[3] - b[3]); pts.length = MX; } /* when there are too many, the far ones go first */
   // the wood is planted with the same trees as the fields, at their three levels of detail: tall forest trees, broadleaves at the edge, birches among them; firs up north and in the mountains
@@ -1749,12 +1750,12 @@ function loadMap(id) {
   MK.init(W.group);
   const G = { group: W.group, H: W.H, grid: W.grid, depot: null, time: tod };
   buildHorizon(M, W.H, W.group);
-  WORLD.begin();
+  WORLD.begin(); WORLD.setLook(M.theme || 'arab');
   const info = M.build(G); S.info = info; S.depot = G.depot; if (S.battle && S.mode !== 'menu') battleProps(info);
   if (S.mode !== 'menu') { try { info.town = dressTown(info, M); } catch (e) { console.error('town', e); } } // the lots round the houses, and a way in to every one of them
   streetFurniture(info);
   try { info.tidied = tidyWorld(info); } catch (e) { console.error('tidy', e); }
-  WORLD.finalize(W.group); { const lk = (info.cam && info.cam.look) || info.cam || { x: 0, z: 0 }; WORLD.buildDetails(W.group, lk.x, lk.z); } indexWater();
+  WORLD.finalize(W.group); { const lk = (info.cam && info.cam.look) || info.cam || { x: 0, z: 0 }; WORLD.buildDetails(W.group, lk.x, lk.z); } indexWater(); buildWires(info);
   if (info.craters) for (const [x, z, R, D] of info.craters) if (!(W.hasWater && W.H0(x, z) < 0.5)) MK.crater(x, z, R, D, rr(0.4, 1));
   if (info.ruins) for (const [b, k] of info.ruins) WORLD.ruinBuilding(b, k);
   if (info.streets) buildRoads(W.group, info.streets.concat(info.patches || []).filter((s) => s.pts && s.pts.length > 1));
@@ -2951,7 +2952,7 @@ function update(dt) {
   if (WEATHER.lightning > 0) { hemi.intensity = M.env.hemiInt * (1 + WEATHER.lightning * 5); sky.material.uniforms.uSunCol && 0; } else if (M && hemi.intensity !== M.env.hemiInt && !S.lightDirty) hemi.intensity = M.env.hemiInt;
   for (let i = S.quakes.length - 1; i >= 0; i--) { const q = S.quakes[i]; q.t -= gdt; if (q.t <= 0) { S.shake = Math.max(S.shake, q.a); S.quakes.splice(i, 1); } }
   cineLate();
-  WORLD.update(gdt); updateLights(CINE.on ? Math.max(gdt, dt * 0.8) : gdt); fireGlowUpdate(dt); chimneySmoke(gdt); updateBig(gdt); applyHaze(); /* in slow motion a flash still fades in a moment */
+  WORLD.update(gdt); updateLights(CINE.on ? Math.max(gdt, dt * 0.8) : gdt); fireGlowUpdate(dt); chimneySmoke(gdt); wiresTick(gdt); updateBig(gdt); applyHaze(); /* in slow motion a flash still fades in a moment */
   SHOCK.time.value = S.time;
   S.expo *= Math.exp(-dt * 1.4); if (M) renderer.toneMappingExposure = M.env.exposure * (CINE.on ? (CINE.st === 'impact' ? 1 - 0.78 * Math.exp(-CINE.ti * 2.6) : 1) : 1 + S.expo); ENG.ADDK.value = CINE.on && CINE.st === 'impact' ? 1 - 0.85 * Math.exp(-CINE.ti * 1.6) : 1; /* the fire itself too: its first instant would otherwise white out a long lens */ /* the film camera stops down for the flash instead of flaring white */
   cinema(dt);
@@ -3526,9 +3527,9 @@ function bAiStep() {
 // ---------- per frame ----------
 function battleUpdate(dt) {
   if (!B || CINE.on) return; /* the battle waits while a shot is filmed */
-  for (const u of B.units) { const A = u.anim; if (!A) continue; A.t += dt; const k = Math.min(1, A.t / A.T), x = A.x0 + (A.x1 - A.x0) * k, z = A.z0 + (A.z1 - A.z0) * k;
+  for (const u of B.units) { const A = u.anim; if (!A) continue; A.t += dt; const k0 = Math.min(1, A.t / A.T), k = k0 * k0 * (3 - 2 * k0), x = A.x0 + (A.x1 - A.x0) * k, z = A.z0 + (A.z1 - A.z0) * k; /* it gathers way and slows to a stop: it does not jump off and freeze */
     if (u.veh) { if (u.veh.alive) u.veh.placeAt(x, z); } else { const fx = Math.sin(u.yaw), fz = Math.cos(u.yaw); u.men.forEach((P, i) => { if (P.st === 4) return; const ox = ((i % 4) - 1.5) * 7, oz = Math.floor(i / 4) * 7; LIFE_M.moveCrew(P, x + fz * ox - fx * oz, z - fx * ox - fz * oz, u.yaw, k < 1, 0); }); }
-    if (k >= 1) { u.anim = null; if (A.b) bSetIn(u, A.b); bApplyVis(); } }
+    if (k0 >= 1) { u.anim = null; if (A.b) bSetIn(u, A.b); bApplyVis(); } }
   if (B.rvPing) { B.rvPing.t -= dt; if (B.rvPing.t <= 0) B.rvPing = null; }
   if (B.cam && S.map) { const c = B.cam, k = Math.min(1, dt * 2); S.map.x += (c.x - S.map.x) * k; S.map.z += (c.z - S.map.z) * k; S.map.h += (c.h - S.map.h) * k; if (Math.hypot(c.x - S.map.x, c.z - S.map.z) < 3 && Math.abs(c.h - S.map.h) < 4) B.cam = null; }
   if (B.waitStrike) { B.minWait = (B.minWait || 0) - dt; if (B.minWait <= 0 && !S.strikes.some((x) => x.alive)) { B.waitStrike = false; B.busy = 1; } } // salvos and multi-warhead strikes land over a few seconds
@@ -3742,7 +3743,7 @@ function tacSyncUnit(V, dt) {
     const t = v.obj.userData.turret; if (t) { const a = tHead(u.aim) - V.h; t.rotation.y = Math.atan2(Math.sin(a), Math.cos(a));
       if (V.rec) { V.rec.t += dt; const p0 = t.userData.p0 || (t.userData.p0 = t.position.clone()), q = Math.exp(-V.rec.t * 8) * Math.min(1, V.rec.t * 50) * 0.42 * V.rec.k; t.position.set(p0.x - Math.sin(t.rotation.y) * q, p0.y, p0.z - Math.cos(t.rotation.y) * q); if (V.rec.t > 0.9) { t.position.copy(p0); V.rec = null; } } }
     else if (V.rec) V.rec = null;
-    v.speed = u.mv ? (u.d.road || u.d.speed || 8) * 0.8 : 0; if (vis) v.trail(dt);
+    v.speed = u.mv ? (u.vv > 0 ? u.vv : u.vel ? Math.abs(u.vel) : (u.d.road || u.d.speed || 8) * 0.8) : 0; if (vis) v.trail(dt);
     const rd = v.obj.userData.radar; if (rd && u.still > 6 && !TC.pause) rd.rotation.y += dt * 1.6;
     tacRock(V, v, dt); tacDamage(V, u, v, vis, dt); tacAblaze(V, u, v, vis, dt); tacDust(V, u, v, vis, dt); if (vis && !V.dep) { tacTracks(V, u, v, !!TG.TRACKED[u.type]); if (u.mv) tacCrush(V, v); } else V.tm = null;
   } else if (V.kind === 'inf') {
@@ -3913,6 +3914,24 @@ function tacSecondary(e) {
 // fires light what is around them: the lamps the engine keeps for this go to the fires that weigh most on the picture
 const _fgl = []; let fgT = 0;
 // Life round the houses: a thread of smoke from some of the chimneys, as long as the house stands. Only near the observer.
+// The conductors of the power line: six of them and the earth wire on top, sagging from pylon to pylon. When a pylon comes down its
+// two spans come down with it.
+const PYW = [[7.0, 20.95], [-7.0, 20.95], [5.4, 24.95], [-5.4, 24.95], [4.0, 28.95], [-4.0, 28.95], [0, 34.0]], WSEG = 14;
+function buildWires(info) {
+  S.wires = null; const L = info && info.wires; if (!L || !L.length) return; const P = new Float32Array(L.length * PYW.length * WSEG * 6); let o = 0;
+  for (const w of L) { w.o = o; const a = w.a, b = w.b, ca = Math.cos(a.ry), sa = Math.sin(a.ry), cb = Math.cos(b.ry), sb = Math.sin(b.ry), Ln = Math.hypot(b.x - a.x, b.z - a.z);
+    PYW.forEach(([lx, ly], k) => { const ax = a.x + ca * lx * a.sx, ay = a.y + ly * a.sy, az = a.z - sa * lx * a.sx, bx = b.x + cb * lx * b.sx, by = b.y + ly * b.sy, bz = b.z - sb * lx * b.sx, sag = Ln * (k === 6 ? 0.018 : 0.03);
+      for (let j = 0; j < WSEG; j++) for (const t of [j / WSEG, (j + 1) / WSEG]) { P[o++] = ax + (bx - ax) * t; P[o++] = ay + (by - ay) * t - 4 * sag * t * (1 - t); P[o++] = az + (bz - az) * t; } }); w.n = o - w.o; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.computeBoundingSphere();
+  const mat = new THREE.LineBasicMaterial({ color: 0x191b1d, transparent: true, opacity: 0.85, fog: false, depthWrite: false });
+  mat.onBeforeCompile = (sh) => { sh.vertexShader = 'varying float vWd;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWd = -mvPosition.z;'); sh.fragmentShader = 'varying float vWd;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', 'gl_FragColor.a *= clamp(1.2 - vWd / 800.0, 0.0, 1.0);\n#include <tonemapping_fragment>'); }; // a wire is thinner than a pixel: far away it fades out, it does not turn into a line of haze
+  const m = new THREE.LineSegments(g, mat); m.userData = {}; W.group.add(m); S.wires = { mesh: m, L, t: 0 };
+}
+function wiresTick(dt) {
+  const Wr = S.wires; if (!Wr || (Wr.t -= dt) > 0) return; Wr.t = 0.5; let ch = false; const P = Wr.mesh.geometry.attributes.position;
+  for (const w of Wr.L) { if (w.down || (w.a.st === 0 && w.b.st === 0)) continue; w.down = true; ch = true; for (let i = w.o; i < w.o + w.n; i += 3) { P.array[i + 1] = -500; } }
+  if (ch) P.needsUpdate = true;
+}
 function chimneySmoke(dt) {
   const L = S.info && S.info.smokes; if (!L || !L.length || S.paused) return; if ((S.chT = (S.chT || 0) - dt) > 0) return; S.chT = 0.4; const c = camera.position; let n = 0;
   for (let k = 0; k < 40 && n < 14; k++) { const p = L[(S.chI = ((S.chI || 0) + 1) % L.length)]; if (p.st >= 2 || !p.parent || p.parent.st !== 'intact') continue; const dx = p.x - c.x, dz = p.z - c.z; if (dx * dx + dz * dz > 420 * 420) continue; n++;

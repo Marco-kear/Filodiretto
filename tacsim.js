@@ -336,6 +336,14 @@ G.setSize(W, H);
   G.inRear = (side, x) => side ? x > W * .75 : x < W * .25;
   G.speedMul = function (kind, c) { const p = G.PCOST[kind]; return p && p[c] ? 1 / p[c] : .35; };
 
+  // Si è sulla strada se si hanno le ruote sull'asfalto, non se il quadretto di dieci metri ha il centro sulla via: chi tiene la destra
+  // sta spesso in un quadretto «di campo». Ritorna la via (o null).
+  G.roadUnder = function (M, x, y) {
+    const rd = M.rd; if (!rd) return null; const gw = M.gw, gh = M.gh, cx = (x / C) | 0, cy = (y / C) | 0; let best = null;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = cx + a, Y = cy + b; if (X < 0 || Y < 0 || X >= gw || Y >= gh) continue; const r = rd[Y * gw + X]; if (r < 0) continue; const road = M.roads[r >> 13]; if (road === best) continue; const P = road.P, seg = r & 8191;
+      for (let j = Math.max(0, seg - 1); j <= Math.min(P.length - 2, seg + 1); j++) { const A = P[j], B = P[j + 1], sx = B.x - A.x, sy = B.y - A.y, sl = sx * sx + sy * sy || 1, u = clamp(((x - A.x) * sx + (y - A.y) * sy) / sl, 0, 1), dx = A.x + sx * u - x, dy = A.y + sy * u - y, lim = road.w / 2 + .8; if (dx * dx + dy * dy <= lim * lim) { if (!best || (best.dirt && !road.dirt)) best = road; break; } } }
+    return best;
+  };
   let PF = null;
   G.findPath = function (M, x0, y0, x1, y1, kind, road) {
     if (kind === 'air') return [{ x: x1, y: y1 }];
@@ -409,8 +417,75 @@ G.setSize(W, H);
       prev = c;
     }
     out.push(end);
+    if ((kind === 'veh' || kind === 'eng') && cells.length) { try { return refine(M, x0, y0, cells, end, kind); } catch (e) { return out; } }
     return out;
   };
+  // ---- I percorsi dei mezzi non vanno più da quadretto a quadretto. Sulla strada si segue la mezzeria vera, tenendo la destra dove
+  // c'è posto; nei campi si tira dritto finché il terreno lo permette; ogni spigolo diventa una curva. ----
+  function lineOk(M, ax, ay, bx, by, pc, wc, maxC, av) {
+    const L = Math.hypot(bx - ax, by - ay); if (L < 1) return true; const n = Math.max(1, Math.ceil(L / 5)), terr = M.terr, ox = -(by - ay) / L * 2.5, oy = (bx - ax) / L * 2.5;
+    for (let i = 1; i < n; i++) { const x = ax + (bx - ax) * i / n, y = ay + (by - ay) * i / n; for (let s = -1; s <= 1; s++) { const k = M.idx(x + ox * s, y + oy * s), t = terr[k]; if (!pc[t] || wc[t] > maxC || (av && av[k])) return false; } }
+    return true;
+  }
+  function refine(M, x0, y0, cells, end, kind) {
+    const gw = M.gw, terr = M.terr, rd = M.rd, RD = M.roads, pc = G.PCOST[kind] || G.PCOST.veh, wc = G.WCOST[kind] || G.WCOST.veh, av = M.av || null, n = cells.length;
+    const X = c => (c % gw + .5) * C, Y = c => ((c / gw | 0) + .5) * C, raw = [];   // x, y, sulla strada, costo
+    // il punto della mezzeria di una via più vicino a (x, y), cercato attorno a un suo tratto
+    const PR = { d: 0, x: 0, y: 0, ex: 1, ey: 0, seg: 0 }, proj = (road, seg, span, x, y) => { const P = road.P; PR.d = 1e18;
+      for (let j = Math.max(0, seg - span); j <= Math.min(P.length - 2, seg + span); j++) { const A = P[j], B = P[j + 1], sx = B.x - A.x, sy = B.y - A.y, sl = sx * sx + sy * sy || 1, u = clamp(((x - A.x) * sx + (y - A.y) * sy) / sl, 0, 1), qx = A.x + sx * u, qy = A.y + sy * u, d = (qx - x) * (qx - x) + (qy - y) * (qy - y); if (d < PR.d) { PR.d = d; PR.x = qx; PR.y = qy; const il = 1 / Math.sqrt(sl); PR.ex = sx * il; PR.ey = sy * il; PR.seg = j; } } return PR; };
+    let cur = null, cseg = 0;   // la via che si sta percorrendo: agli incroci si resta su quella finché ci passa sotto le ruote
+    for (let i = 0; i < n; i++) {
+      const c = cells[i], t = terr[c]; let x = X(c), y = Y(c), on = 0;
+      if ((t === 4 || t === 5) && rd && rd[c] >= 0) {
+        const ia = i - 2, ib = Math.min(n - 1, i + 2), ax = ia < 0 ? x0 : X(cells[ia]), ay = ia < 0 ? y0 : Y(cells[ia]);
+        let tx = X(cells[ib]) - ax, ty = Y(cells[ib]) - ay; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+        let road = RD[rd[c] >> 13], q = null;
+        if (cur && cur !== road) { q = proj(cur, cseg, 8, x, y); const lim = Math.max(5.2, cur.w / 2) + 6; if (q.d > lim * lim || Math.abs(q.ex * tx + q.ey * ty) < .5) q = null; else road = cur; }
+        if (!q) q = proj(road, rd[c] & 8191, 1, x, y);
+        const dot = q.ex * tx + q.ey * ty; if (Math.abs(dot) < (road === cur ? .5 : .62)) continue;   // si sta attraversando un'altra via: non è un punto della nostra
+        cur = road; cseg = q.seg;
+        const sg = dot > 0 ? 1 : -1, lane = road.dirt || road.w < 6.5 || t === 5 ? 0 : Math.min(2.1, road.w * .24);
+        x = q.x - q.ey * sg * lane; y = q.y + q.ex * sg * lane; on = 1;
+      } else if (t !== 4 && t !== 5) cur = null;
+      raw.push(x, y, on, wc[t] || 1);
+    }
+    const m = raw.length / 4, out = [[x0, y0]]; let i = 0;
+    while (i < m) {
+      if (raw[i * 4 + 2]) { out.push([raw[i * 4], raw[i * 4 + 1]]); i++; continue; }   // sulla strada ogni punto conta
+      const a = out[out.length - 1]; let e = i; while (e + 1 < m && !raw[(e + 1) * 4 + 2] && e - i < 60) e++;
+      let j = e; while (j > i) { let mc = 0; for (let k = i; k <= j; k++) if (raw[k * 4 + 3] > mc) mc = raw[k * 4 + 3]; if (lineOk(M, a[0], a[1], raw[j * 4], raw[j * 4 + 1], pc, wc, mc + .01, av)) break; j = i + ((j - i) >> 1); }
+      out.push([raw[j * 4], raw[j * 4 + 1]]); i = j + 1;
+    }
+    while (out.length > 1 && Math.hypot(out[out.length - 1][0] - end.x, out[out.length - 1][1] - end.y) < 15) out.pop();   // gli ultimi metri si fanno dritti verso la meta, senza lo scarto dalla corsia
+    out.push([end.x, end.y]);
+    const cl = [out[0]];
+    for (let k = 1; k < out.length; k++) { const p = out[k], q = cl[cl.length - 1], last = k === out.length - 1, d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+      if (last) { if (d < 3 && cl.length > 1) cl[cl.length - 1] = p; else cl.push(p); continue; }
+      if (d < 3) continue;
+      if (cl.length > 1) { const r = cl[cl.length - 2]; if ((p[0] - q[0]) * (q[0] - r[0]) + (p[1] - q[1]) * (q[1] - r[1]) < 0 && d < 12) continue; }   // un passo indietro di pochi metri è lo zig-zag tra i quadretti, non una svolta
+      cl.push(p); }
+    return fluid(M, cl, kind);
+  }
+  // Gli spigoli diventano curve (se la curva non finisce dentro un muro o in acqua) e il percorso è ridato a passi di sette metri.
+  function fluid(M, P0, kind) {
+    // prima si tolgono i punti che stanno in fila (entro una spanna): un rettilineo torna un tratto solo e le svolte hanno spazio per diventare curve larghe
+    const P = [P0[0]]; { let a = 0; for (let i = 2; i < P0.length; i++) { const A = P0[a], B = P0[i], ex = B[0] - A[0], ey = B[1] - A[1], el = Math.hypot(ex, ey) || 1; let ok = el < 60; if (ok) for (let k = a + 1; k < i; k++) if (Math.abs((P0[k][0] - A[0]) * ey - (P0[k][1] - A[1]) * ex) / el > .35) { ok = false; break; } if (!ok) { P.push(P0[i - 1]); a = i - 1; } } if (P0.length > 1) P.push(P0[P0.length - 1]); }
+    const pc = G.PCOST[kind] || G.PCOST.veh, terr = M.terr, R = [P[0]];
+    for (let i = 1; i < P.length - 1; i++) {
+      const a = R[R.length - 1], b = P[i], c = P[i + 1], ux = a[0] - b[0], uy = a[1] - b[1], vx = c[0] - b[0], vy = c[1] - b[1], la = Math.hypot(ux, uy), lc = Math.hypot(vx, vy);
+      if (la < .5 || lc < .5) { R.push(b); continue; }
+      const cs = -(ux * vx + uy * vy) / (la * lc); if (cs > .992) { R.push(b); continue; }   // meno di sette gradi: resta com'è
+      const cut = Math.min(la * .45, lc * .45, ux * vy - uy * vx > 0 ? 6 : 11), p1 = [b[0] + ux / la * cut, b[1] + uy / la * cut], p2 = [b[0] + vx / lc * cut, b[1] + vy / lc * cut];
+      if (!pc[terr[M.idx((p1[0] + 2 * b[0] + p2[0]) / 4, (p1[1] + 2 * b[1] + p2[1]) / 4)]] || !pc[terr[M.idx((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2)]]) { R.push(b); continue; }
+      R.push(p1); for (const t of [.25, .5, .75]) { const s = 1 - t; R.push([s * s * p1[0] + 2 * s * t * b[0] + t * t * p2[0], s * s * p1[1] + 2 * s * t * b[1] + t * t * p2[1]]); } R.push(p2);
+    }
+    if (P.length > 1) R.push(P[P.length - 1]);
+    const out = []; let acc = 0, nx = 7;
+    for (let i = 1; i < R.length; i++) { const a = R[i - 1], b = R[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-6) continue; while (acc + L >= nx) { const t = (nx - acc) / L; out.push({ x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t }); nx += 7; } acc += L; }
+    const e = R[R.length - 1], l = out[out.length - 1]; if (l && Math.hypot(l.x - e[0], l.y - e[1]) < 3) out.pop(); out.push({ x: e[0], y: e[1] });
+    return out;
+  }
+  G.fluidPath = (M, pts, kind) => fluid(M, pts.map(p => [p.x, p.y]), kind);
   // Linea di vista: il raggio parte dagli occhi di chi guarda (ha metri sopra il terreno) e arriva alla sagoma del bersaglio
   // (hb). Lo fermano i dossi (più di due metri sopra il raggio), gli edifici più alti del raggio e più di 35 m di bosco; il fumo ferma sempre.
   // Chi sta sul margine di un bosco o dentro un edificio vede fuori: i primi metri attorno ai due capi non contano.
@@ -589,6 +664,7 @@ G.setSize(W, H);
       const J = at(250), K = at(tk.L - 250);
       const head = G.findPath(M, u.x, u.y, J.x, J.y, kind, false), tail = G.findPath(M, K.x, K.y, d.x, d.y, kind, false);
       u.path = head.concat(tk.pts.slice(J.i + 1, K.i + 1), [{ x: K.x, y: K.y }], tail);
+      if (kind === 'veh' || kind === 'eng') { try { u.path = fluid(M, [[u.x, u.y]].concat(u.path.map(q => [q.x, q.y])), kind); } catch (e) { /* resta com'è */ } }
     }
   }
 
@@ -1291,8 +1367,9 @@ G.setSize(W, H);
       let p = u.path[u.pi], dx = p.x - u.x, dy = p.y - u.y, dd = Math.hypot(dx, dy);
       // Una tappa intermedia a portata di mano, o già superata perché i vicini hanno spinto oltre, si dà per fatta:
       // altrimenti chi deve tornare indietro di pochi passi si incastra contro chi arriva.
+      const vehP = (d.kind === 'veh' || !!u.mnt) && d.kind !== 'air', look = vehP ? Math.max(9, .55 * (u.vv || 0)) : 9;   // un mezzo guarda più avanti quanto più corre
       while (u.pi < u.path.length - 1) {
-        const q = u.path[u.pi + 1]; if (dd > 9 && !(dd < 34 && dx * (q.x - p.x) + dy * (q.y - p.y) < 0)) break;
+        const q = u.path[u.pi + 1]; if (dd > look && !(dd < 34 && dx * (q.x - p.x) + dy * (q.y - p.y) < 0)) break;
         u.pi++; p = q; dx = p.x - u.x; dy = p.y - u.y; dd = Math.hypot(dx, dy);
       }
       const tc = d.kind === 'air' ? 0 : G.terrAt(M, u.x, u.y);
@@ -1303,17 +1380,31 @@ G.setSize(W, H);
         if (ax > 0 && ay > 0 && ax < W && ay < H && M.terr[M.idx(ax, ay)] === 7) { u.rpT = S.t; const e = u.path[u.path.length - 1]; u.path = G.findPath(M, u.x, u.y, e.x, e.y, G.pk(u), false); u.pi = 0; S.ev.push({ k: 'blocked', u }); return; }
       }
       // Su strada i mezzi tengono la loro velocità di strada, sullo sterrato un po' meno, nei campi molto meno (G.topSpeed).
-      const onRoad = tc === 4 || tc === 5;
-      const sp = G.topSpeed(u, tc, onRoad && M.dirt && M.dirt[M.idx(u.x, u.y)]) * (u.rout > 0 ? 1.15 : ST_SPD[u.st]);
+      let onRoad = tc === 4 || tc === 5, rdirt = onRoad && M.dirt && M.dirt[M.idx(u.x, u.y)];
+      if (!onRoad && vehP && (tc === 0 || tc === 1 || tc === 2)) { const r = G.roadUnder(M, u.x, u.y); if (r) { onRoad = true; rdirt = r.dirt; } }
+      const sp = G.topSpeed(u, onRoad && tc !== 5 ? 4 : tc, rdirt) * (u.rout > 0 ? 1.15 : ST_SPD[u.st]);
       // Le salite ripide rallentano i mezzi: oltre il 10% di pendenza la velocità cala, fino a meno della metà.
       let sk = 1; if (d.kind === 'veh' || u.ride) { const sl = (M.hc[M.idx(clamp(u.x + dx / (dd || 1) * 12, 1, W - 1), clamp(u.y + dy / (dd || 1) * 12, 1, H - 1))] - M.hc[M.idx(u.x, u.y)]) / 12; if (sl > .1) sk = Math.max(.4, 1 - (sl - .1) * 2.4); }
-      const step = sp * dt * sk;
+      // Un mezzo non parte e non si ferma di colpo, rallenta prima delle curve in proporzione a quanto sono strette, gira il muso verso
+      // la strada prima di prendere velocità e tiene la distanza da chi lo precede invece di spingerlo.
+      let step = sp * dt * sk, err = 0, starting = false; const trk = !!G.TRACKED[u.type] && !u.mnt, lastP = u.path[u.path.length - 1], toEnd = Math.hypot(lastP.x - u.x, lastP.y - u.y);
+      if (vehP) {
+        let kap = 0; { const far = Math.max(32, (u.vv || 0) * (u.vv || 0) / 11 + 10); let ax = dx / (dd || 1), ay = dy / (dd || 1), px = p.x, py = p.y, acc = dd, pda = 0, pel = Math.max(dd, 5); for (let i = u.pi + 1; i < u.path.length && acc < far; i++) { const q = u.path[i], ex = q.x - px, ey = q.y - py, el = Math.hypot(ex, ey); if (el < .5) continue; const bx = ex / el, by = ey / el, da = Math.acos(clamp(ax * bx + ay * by, -1, 1)), k2 = (da + pda) / (el + pel); if (k2 > kap) kap = k2; pda = da; pel = el; ax = bx; ay = by; px = q.x; py = q.y; acc += el; } }   // la curva più stretta che viene: gradi per metro
+        { const df = Math.atan2(dy, dx) - u.face; err = Math.abs(Math.atan2(Math.sin(df), Math.cos(df))); }
+        let vt = sp * sk; if (kap > .004) vt = Math.min(vt, Math.max(2.8, Math.sqrt((trk ? 2.6 : 3.4) / kap)));
+        if (err > .45) vt *= clamp(1.35 - err * (trk ? 1 : .8), trk ? .04 : .18, 1);
+        if (toEnd < 60) vt = Math.min(vt, .7 + Math.sqrt(4.4 * toEnd));
+        const fx = Math.cos(u.face), fy = Math.sin(u.face);
+        for (const o of S.units) { if (o === u || !o.alive || !o.mv || o.inb || (o.d.kind !== 'veh' && !o.ride)) continue; const ox = o.x - u.x, oy = o.y - u.y; if (ox > 46 || ox < -46 || oy > 46 || oy < -46) continue; const g = Math.hypot(ox, oy); if (g > 46 || g < .1 || (ox * fx + oy * fy) / g < .8 || Math.cos(o.face - u.face) < .3) continue; vt = Math.min(vt, Math.max(0, (o.vv || 0) + (g - 21) * .45)); }
+        const v0 = u.vv || 0; u.vv = v0 + clamp(vt - v0, -5.5 * dt, (trk ? 1.7 : 2.4) * dt); step = u.vv * dt; starting = err > .45 || (u.vv < 1.2 && vt > 1.5);
+      }
       // Meta occupata da un'altra pedina o passaggio intasato: se manca poco e da più di un secondo non ci si avvicina,
       // la tappa si dà per fatta. Altrimenti chi arriva secondo spinge all'infinito e non risulta mai fermo.
       if (u.bp !== u.path || u.bi !== u.pi) { u.bp = u.path; u.bi = u.pi; u.bd = dd; u.bt = 0; }
-      else if (dd < u.bd - .4) { u.bd = dd; u.bt = 0; } else u.bt += dt;
-      if (u.bt > 4 && dd >= 42 && d.kind !== 'air') { const e = u.path[u.path.length - 1]; u.path = G.findPath(M, u.x, u.y, e.x, e.y, G.pk(u), false); u.pi = 0; u.bt = 0; return; }   // fermo da quattro secondi lontano dalla tappa: si rifà la strada da qui
-      const jam = u.bt > 1.2 && dd < 42;
+      else if (dd < u.bd - .4) { u.bd = dd; u.bt = 0; } else if (!starting) u.bt += dt;
+      if (u.bt > 4 && (dd >= 42 || (vehP && toEnd >= 42)) && d.kind !== 'air') { const e = u.path[u.path.length - 1]; u.path = G.findPath(M, u.x, u.y, e.x, e.y, G.pk(u), false); u.pi = 0; u.bt = 0; return; }   // fermo da quattro secondi lontano dalla tappa: si rifà la strada da qui
+      const jam = u.bt > 1.2 && dd < 42 && (!vehP || toEnd < 42);
+      if (jam && vehP) u.pi = u.path.length - 1;   // col percorso a passi fitti, «tappa fatta» vuol dire arrivati: non si mangia la strada un passo alla volta restando fermi
       if (dd <= step || jam) {
         if (!jam) { u.x = p.x; u.y = p.y; }
         if (++u.pi >= u.path.length) {
@@ -1336,19 +1427,21 @@ G.setSize(W, H);
         }
       } else {
         // Tagliando una curva non si finisce in acqua: se il passo porta in una cella d'acqua si scivola lungo la riva, un asse per volta.
-        let nx = u.x + dx / dd * step, ny = u.y + dy / dd * step;
+        let mx = dx / dd, my = dy / dd;
+        if (vehP && u.pi < u.path.length - 1 && err < .7) { const fx = Math.cos(u.face), fy = Math.sin(u.face); if (pass(M, u, u.x + fx * (step + 3), u.y + fy * (step + 3))) { mx = fx; my = fy; } }   // il mezzo va dove punta il muso, e il muso gira verso la strada: niente scivolate di lato
+        let nx = u.x + mx * step, ny = u.y + my * step;
         if (d.kind !== 'air' && tc !== 3 && M.terr[M.idx(nx, ny)] === 3) { if (M.terr[M.idx(nx, u.y)] !== 3 && Math.abs(dx) > .5) { ny = u.y; nx = u.x + Math.sign(dx) * step; } else if (M.terr[M.idx(u.x, ny)] !== 3 && Math.abs(dy) > .5) { nx = u.x; ny = u.y + Math.sign(dy) * step; }
           else { // chiuso in un angolo della riva: si punta al centro della cella asciutta vicina che avvicina di più alla tappa
             const cx = (u.x / C) | 0, cy = (u.y / C) | 0, pc = G.PCOST[G.pk(u)]; let bx = -1, by = -1, bd = 1e9;
             for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = cx + a, Y = cy + b; if ((!a && !b) || X < 0 || Y < 0 || X >= M.gw || Y >= M.gh || !pc[M.terr[Y * M.gw + X]]) continue; const q = Math.hypot((X + .5) * C - p.x, (Y + .5) * C - p.y); if (q < bd) { bd = q; bx = (X + .5) * C; by = (Y + .5) * C; } }
             if (bx >= 0) { const l = Math.hypot(bx - u.x, by - u.y) || 1; nx = u.x + (bx - u.x) / l * step; ny = u.y + (by - u.y) / l * step; if (M.terr[M.idx(nx, ny)] === 3) { nx = u.x; ny = u.y; } } } }
         u.x = nx; u.y = ny;
-        u.face = turn(u.face, Math.atan2(dy, dx), (d.kind === 'veh' ? 3.5 : 8) * dt);
+        u.face = turn(u.face, Math.atan2(dy, dx), (vehP ? Math.min(3.2, 5.5 / Math.max(u.vv || 0, 1.5)) : d.kind === 'veh' ? 3.5 : 8) * dt);   // più si corre, più larga la curva: mezzo g di lato al massimo
       }
       mv = true;
       if (d.kind === 'veh' && d.fuel) { u.fuel -= step * (onRoad ? 1 : 1.4); if (u.fuel <= 0) { u.fuel = 0; u.dry = true; u.path = null; u.ord = null; S.ev.push({ k: 'nofuel', u }); } }
       if (d.kind !== 'air') { const ck = M.idx(u.x, u.y); if (ck !== u.ck) { u.ck = ck; cellEnter(S, u, ck); if (!u.alive) return; } }
-    } else { u.ride = !!u.mnt; if (u.engaged && d.kind === 'veh') u.face = turn(u.face, u.aim, 1.5 * dt); }
+    } else { u.ride = !!u.mnt; u.vv = 0; if (u.engaged && d.kind === 'veh') u.face = turn(u.face, u.aim, 1.5 * dt); }
     if (!u.man && S.t - u.lastFire > 1.5) u.aim = turn(u.aim, u.face, 3 * dt);
     u.mv = mv; u.still = mv ? 0 : u.still + dt;
     // La seconda squadra che aggira il nemico: avanza di nascosto verso il fianco mentre la prima lo tiene inchiodato.
@@ -2236,9 +2329,11 @@ G.buildFromWorld = function (env) {
   // strade e ponti
   const stamp = (x0, y0, x1, y1, rad, fn) => { const ex = x1 - x0, ey = y1 - y0, el = ex * ex + ey * ey || 1;
     const cx0 = Math.max(0, Math.floor((Math.min(x0, x1) - rad) / C)), cx1 = Math.min(gw - 1, Math.floor((Math.max(x0, x1) + rad) / C)), cy0 = Math.max(0, Math.floor((Math.min(y0, y1) - rad) / C)), cy1 = Math.min(gh - 1, Math.floor((Math.max(y0, y1) + rad) / C));
-    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) { const qx = (cx + 0.5) * C - x0, qy = (cy + 0.5) * C - y0, t = Math.max(0, Math.min(1, (qx * ex + qy * ey) / el)), dx = qx - ex * t, dy = qy - ey * t; if (dx * dx + dy * dy <= rad * rad) fn(cy * gw + cx); } };
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) { const qx = (cx + 0.5) * C - x0, qy = (cy + 0.5) * C - y0, t = Math.max(0, Math.min(1, (qx * ex + qy * ey) / el)), dx = qx - ex * t, dy = qy - ey * t; const d2 = dx * dx + dy * dy; if (d2 <= rad * rad) fn(cy * gw + cx, d2); } };
   M.dirt = new Uint8Array(n); const asf = new Uint8Array(n);   // strade bianche: dove passa anche l'asfalto, vince l'asfalto
-  for (const r of env.roads) { const P = r.pts.map(([x, z]) => M.toSim(x, z)); for (let i = 1; i < P.length; i++) stamp(P[i - 1].x, P[i - 1].y, P[i].x, P[i].y, Math.max(5.2, (r.w || 8) / 2), (k) => { if (!r.dirt) { asf[k] = 1; M.dirt[k] = 0; } else if (!asf[k]) M.dirt[k] = 1; terr[k] = terr[k] === 3 ? (r.bridge === false ? 3 : 5) : 4; oh[k] = 0; vd[k] = Math.min(vd[k], 40); }); }
+  // di ogni cella di strada si ricorda quale via le passa più vicino e in quale tratto: i mezzi seguiranno quella mezzeria, non i quadretti
+  M.roads = []; M.rd = new Int32Array(n).fill(-1); const rdd = new Float32Array(n).fill(1e18);
+  for (const r of env.roads) { const P = r.pts.map(([x, z]) => M.toSim(x, z)), ri = M.roads.length; if (P.length > 8000) continue; M.roads.push({ P, w: r.w || 8, dirt: !!r.dirt }); for (let i = 1; i < P.length; i++) stamp(P[i - 1].x, P[i - 1].y, P[i].x, P[i].y, Math.max(5.2, (r.w || 8) / 2), (k, d2) => { if (!r.dirt) { asf[k] = 1; M.dirt[k] = 0; } else if (!asf[k]) M.dirt[k] = 1; terr[k] = terr[k] === 3 ? (r.bridge === false ? 3 : 5) : 4; oh[k] = 0; vd[k] = Math.min(vd[k], 40); const dq = d2 + (r.dirt ? 9 : 0); if (dq < rdd[k]) { rdd[k] = dq; M.rd[k] = ri * 8192 + (i - 1); } }); }
   // edifici: la sagoma è un ostacolo alto quanto il palazzo; attorno, cortili e giardini (paese)
   let bi = 0;
   for (const b of env.blds) {

@@ -484,7 +484,7 @@ function avenuePaths(L, cam, maxD = 2600) {
 // common map shell
 function makeMap(o) {
   const M = {
-    id: o.id, name: o.name, desc: o.desc, size: o.size || 12000, seg: o.seg || 300, texSize: 2048, far: 46000, env: o.env, water: !!o.water,
+    id: o.id, name: o.name, desc: o.desc, size: o.size || 12000, seg: o.seg || 300, texSize: 2048, far: 46000, env: o.env, water: !!o.water, waterKind: o.waterKind || null,
     weapon: 'tow2', reticle: o.reticle || 'a', fovZoom: o.fovZoom || 5.5, maxRange: 4500, mission: o.mission, brief: o.brief, arsenal: o.arsenal,
     life: o.life, horizon: o.horizon, groundCol: o.ground, weatherDefault: o.weatherDefault, theme: o.theme || 'arab', naval: !!o.naval, seaDepth: o.seaDepth,
     height: o.height, relief: o.relief, noRelief: o.noRelief, alt: o.alt, treeline: o.treeline, forest: o.forest ?? ({ alpine: 0.52, euro: 0.46, siberia: 0.5, modern: 0.4 }[o.theme] || 0),
@@ -1192,7 +1192,7 @@ export function customMap(P) {
   const dU = B >= 2 ? R * 0.45 : 700, dV = B >= 2 ? R * 0.55 : 260, dep = [ca * dU - sa * dV * (sd % 2 ? 1 : -1), sa * dU + ca * dV * (sd % 2 ? 1 : -1)];
   const o = {
     id: 'custom', custom: true, name: 'Mappa personalizzata', seed: 5000 + (sd % 90000), theme: RG.theme, farms: Math.round(RG.farms * (V ? 1 : 0.3) * (B ? 1 : 0.6)), crops: RG.crops, grassKind: dry ? 'dry' : undefined, warp: RG.theme === 'modern' ? 6 : 18, roads: B >= 2 ? 6 : 4,
-    water: water !== 'none', forest: [0, 0.1, 0.3, 0.5, 0.7][V] * (RG.dry ? 0.25 : 1), alt: relief >= 2 ? [480, 760, RG.dry ? 1e9 : 1020, RG.dry ? 1e9 : 1250] : undefined, weatherDefault: tpl.weatherDefault,
+    water: water !== 'none', waterKind: water, forest: [0, 0.1, 0.3, 0.5, 0.7][V] * (RG.dry ? 0.25 : 1), alt: relief >= 2 ? [480, 760, RG.dry ? 1e9 : 1020, RG.dry ? 1e9 : 1250] : undefined, weatherDefault: tpl.weatherDefault,
     desc: parts.join(' · '),
     brief: 'Dalla torre di osservazione' + (B >= 2 ? ' fuori città' : '') + ': ' + [enemiesN ? 'elimina i fucilieri nemici' : '', vehN ? 'ferma i mezzi' : '', P.depot ? 'fai saltare il deposito di munizioni' : ''].filter(Boolean).join(', ') + (enemiesN || vehN || P.depot ? '.' : ' nessun obiettivo: è un campo libero.') + ' Codice mappa ' + sd + '.',
     env: Object.assign({}, envT), pal: RG.pal, trees: RG.trees, maxF: B >= 4 ? 34 : B >= 3 ? 18 : 6,

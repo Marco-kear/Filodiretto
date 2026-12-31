@@ -767,7 +767,7 @@ export const WINLIT = { value: 0 }; // how much of the town has its lamps on (0 
 export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough = 0.92, wallScale = [16, 6.4], roofScale = 12, cells = false }) {
   const F = facade(kind);
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: rough, metalness: 0 });
-  if (cells) m.defines = { CELLS: '' };
+  if (cells) m.defines = { CELLS: '' }; if (kind === 'mud') (m.defines ||= {}).MUD = '';
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uLit: WINLIT, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, uSunCW: SKYU.sunC, uSnowB: SNOW, rubTex: { value: tex('rubble') }, wallTex: { value: F.a }, dataTex: { value: F.d }, roofTex: { value: roof }, emTex: { value: em || F.a }, emStr: { value: emStr }, wallScale: { value: new THREE.Vector2(...wallScale) }, roofScale: { value: roofScale } });
     sh.vertexShader = 'attribute float aBase; attribute float aStyle; varying vec3 vWP; varying vec3 vWN; varying float vLY; varying float vStyle; varying float vInt; varying float vDmg; varying float vCY; varying float vBl;\n#ifdef CELLS\nattribute float aExt; attribute float aDmg;\n#else\nattribute vec4 aBlast;\n#endif\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -789,10 +789,14 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
       sh.fragmentShader.replace('#include <map_fragment>', `
         vec3 bn = normalize(vWN); vec2 buv = vec2(0.0); vec4 btex; vec4 bdat = vec4(0.94, 0.6, 0.0, 1.0); bool isWall = abs(bn.y) < 0.5;
         vec2 auv = vec2(0.0), agx = vec2(0.0), agy = vec2(0.0);
-        if (!isWall) { btex = texture2D(roofTex, vWP.xz / roofScale); if (bn.y > 0.5 && uSnowB > 0.0) btex.rgb = mix(btex.rgb, vec3(0.92, 0.94, 0.97), uSnowB * 0.9); }
+        if (!isWall) { btex = texture2D(roofTex, vWP.xz / roofScale);
+          if (bn.y > 0.5) { vec2 rp = vWP.xz; float rf = length(fwidth(rp)), fineR = 1.0 - smoothstep(0.03, 0.15, rf), midR = 1.0 - smoothstep(0.1, 0.6, rf); // a flat roof: strips of felt with their seams, dark where water stands, a patch here and there
+            float seam = step(fract(rp.x / 1.05), 0.025) * fineR, pool = smoothstep(0.55, 0.75, bN(rp * 0.22 + 4.0)) * midR, pat = step(0.86, bH(floor(rp / 2.4))) * step(0.15, fract(rp.x / 2.4)) * step(0.2, fract(rp.y / 2.4)) * midR;
+            btex.rgb *= (1.0 - 0.25 * seam) * (1.0 - 0.22 * pool) * (1.0 + 0.2 * pat) * mix(1.0, 0.93 + 0.14 * bN(rp * 7.0), fineR); }
+          if (bn.y > 0.5 && uSnowB > 0.0) btex.rgb = mix(btex.rgb, vec3(0.92, 0.94, 0.97), uSnowB * 0.9); }
         else {
           buv = (abs(bn.x) > 0.5 ? vec2(vWP.z * sign(bn.x), vLY) : vec2(-vWP.x * sign(bn.z), vLY)) / wallScale;
-          float st = floor(vStyle + 0.5); vec2 tile = vec2(mod(st, 2.0) * 0.5, 0.5 - floor(st / 2.0) * 0.5); agx = dFdx(buv) * 0.5; agy = dFdy(buv) * 0.5;
+          float st = floor(vStyle + 0.05); vec2 tile = vec2(mod(st, 2.0) * 0.5, 0.5 - floor(st / 2.0) * 0.5); /* the whole part is the facade style, the tenths say what the wall is made of */ agx = dFdx(buv) * 0.5; agy = dFdy(buv) * 0.5;
           vec2 mg = min(vec2(0.2), abs(agx) + abs(agy) + vec2(0.6 / 2048.0, 0.6 / 1024.0)); auv = tile + clamp(fract(buv) * 0.5, mg, 0.5 - mg); // keep clear of the neighbouring style in the atlas: its windows used to bleed in as a thin line at every 16 m
           bdat = textureGrad(dataTex, auv, agx, agy);
           gTu = abs(bn.x) > 0.5 ? vec3(0.0, 0.0, sign(bn.x)) : vec3(-sign(bn.z), 0.0, 0.0);
@@ -806,6 +810,50 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
           btex = textureGrad(wallTex, auv, agx, agy);
           if (gRev > 0.5) { btex.rgb = vec3(0.8, 0.78, 0.73) * (gRev > 1.5 && gVts.y > 0.0 ? 0.55 : 0.86); bdat = vec4(0.94, 0.6, 0.0, 1.0); }
           { float wk = texture2D(rubTex, vec2(buv.x * wallScale.x * 0.07, vLY * 0.004 + buv.x * 0.21)).g; btex.rgb *= 1.0 - 0.17 * smoothstep(0.3, 0.95, wk) * (1.0 - step(bdat.r, 0.3)); } // rain has run down the plaster for years
+          { // What the wall is made of. The painted facade gives the openings, frames and shutters; the plain wall between them is drawn here, in metres, so it stays sharp close up:
+            // plaster that has cracked and come away over the brick beneath, bare brick laid in courses, rough stone, concrete panels with stained joints, boards.
+            float plain = (1.0 - smoothstep(0.012, 0.045, abs(bdat.g - 0.588))) * step(0.5, bdat.r) * (1.0 - step(0.5, gRev));
+            if (plain > 0.01) {
+              #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+                vec3 wvc = max(vColor.rgb, vec3(0.03));
+              #else
+                vec3 wvc = vec3(1.0);
+              #endif
+              float wm = floor(fract(vStyle) * 10.0 + 0.5), wu = buv.x * wallScale.x, wv = vLY, hb = fract(dot(wvc, vec3(12.9898, 78.233, 37.719)) * 43.7585), fine = 1.0 - smoothstep(0.015, 0.07, foot), mid = 1.0 - smoothstep(0.06, 0.3, foot);
+              vec2 cp = vec2(wu, wv); vec3 base = btex.rgb, outc = base; float crk = 0.0;
+              if (mid > 0.0) { float cz = bN(cp * 0.5 + hb * 31.0), cw = bN(cp * 1.9 + 5.0 + hb * 17.0), cj = (bN(cp * 6.5 + 3.0) - 0.5) * 0.2 + (bN(cp * 21.0) - 0.5) * 0.06, th = 0.0025 + 0.008 * smoothstep(0.3, 0.8, bN(cp * 1.1 + 8.0));
+                crk = smoothstep(th + foot * 0.5, th * 0.25, abs(bN(cp * 0.85 + (cw - 0.5) * 1.2 + cj + hb * 9.0) - 0.5)) * smoothstep(0.5, 0.66, cz);
+                crk = max(crk, 0.7 * smoothstep(0.004 + foot * 0.5, 0.0008, abs(bN(cp * 2.3 + cj * 1.6 + hb * 5.0) - 0.5)) * smoothstep(0.6, 0.74, cz) * fine) * mid; } // cracks: jagged hairlines that taper, branch and stop, and only parts of a wall have them
+              #ifdef MUD
+                vec3 brA = wvc * vec3(0.7, 0.64, 0.54), brB = wvc * vec3(0.98, 0.92, 0.8), mort = wvc * 0.55; vec2 bsz = vec2(0.42, 0.14);
+              #else
+                float yel = step(0.72, hb); vec3 brA = mix(vec3(0.2, 0.045, 0.025), vec3(0.3, 0.16, 0.06), yel), brB = mix(vec3(0.38, 0.1, 0.05), vec3(0.45, 0.3, 0.13), yel), mort = vec3(0.32, 0.3, 0.27); vec2 bsz = vec2(0.26, 0.085);
+              #endif
+              vec2 bq = cp / bsz, bw = fwidth(bq); bq.x += 0.5 * mod(floor(bq.y), 2.0); vec2 bid = floor(bq), bf = fract(bq); float bh1 = bH(bid + 3.1), bh2 = bH(bid.yx + 7.7), bfine = 1.0 - smoothstep(0.22, 0.55, bw.y), bjx = 1.0 - smoothstep(0.045, 0.045 + bw.x * 1.5, bf.x), bjy = 1.0 - smoothstep(0.14, 0.14 + bw.y * 1.5, bf.y); // a joint narrower than a pixel is blended in, not switched on and off
+              vec3 brick = mix(brA, brB, bh1) * (0.8 + 0.4 * bh2) * (1.0 - 0.35 * step(0.94, bh2)); // every brick its own shade, a few overburnt
+              vec3 brickC = mix(mix(brA, brB, 0.5) * 0.96 + mort * 0.06, mix(brick, mort, max(bjx * (1.0 - smoothstep(0.1, 0.3, bw.x)), bjy)), bfine);
+              if (wm < 0.5) { // plaster: grain, patches fallen away over the brick (more low down, more on an old house), hairline cracks
+                float pm = bN(cp * 0.31 + hb * 50.0) * 0.6 + bN(cp * 1.25 + 3.0) * 0.4 + 0.2 * (1.0 - smoothstep(0.0, 2.4, wv)), thr = mix(0.9, 0.63, hb), ex = smoothstep(thr, thr + 0.02, pm) * mid, rim = smoothstep(thr - 0.035, thr, pm) * (1.0 - ex) * mid;
+                outc = base * mix(1.0, 0.92 + 0.16 * bN(cp * 11.0), fine); outc = mix(outc * (1.0 - 0.3 * rim), brickC / wvc, ex); outc *= 1.0 - 0.6 * crk * (1.0 - ex);
+              } else if (wm < 1.5) { // bare brick, with white bloom of salts near the ground and the wall darker in places
+                float soot = 0.82 + 0.34 * bN(cp * 0.4 + 9.0), effl = smoothstep(0.6, 0.8, bN(cp * 0.7 + hb * 20.0)) * (1.0 - smoothstep(0.3, 2.6, wv));
+                outc = mix(brickC * soot, vec3(0.5, 0.48, 0.45), effl * 0.35) / wvc; outc *= 1.0 - 0.45 * crk;
+              } else if (wm < 2.5) { // stone laid in rough courses, no two stones the same length
+                vec2 sp = cp + (vec2(bN(cp * 2.3), bN(cp * 2.3 + 9.0)) - 0.5) * 0.07; float row = floor(sp.y / 0.25), ln = 0.3 + 0.3 * bH(vec2(row, 3.0)), sx = (sp.x + 5.0 * bH(vec2(row, 9.0))) / ln; vec2 sid = vec2(floor(sx), row), sf = vec2(fract(sx), fract(sp.y / 0.25));
+                float sfw = fwidth(cp.y) / 0.25, sm = max(1.0 - smoothstep(0.03 / ln, 0.03 / ln + sfw * 1.2, sf.x), 1.0 - smoothstep(0.1, 0.1 + sfw * 1.5, sf.y)) * (1.0 - smoothstep(0.3, 0.6, sfw)), s1 = bH(sid + 1.3), s2 = bH(sid.yx + 4.1);
+                vec3 stA = mix(vec3(0.3, 0.28, 0.23), vec3(0.2, 0.19, 0.17), hb), stone = stA * (0.68 + 0.64 * s1) * mix(vec3(1.0), vec3(1.1, 1.0, 0.84), s2);
+                outc = mix(stA * 0.94, mix(stone, stA * 0.4, sm), fine) / wvc; outc *= 1.0 - 0.4 * crk;
+              } else if (wm < 3.5) { // concrete panels: a joint round each, every panel a little different, dirt run down from the joint above
+                vec2 pq = cp / vec2(3.0, 3.2), pid = floor(pq), pf = fract(pq); float jn = max(step(pf.x, 0.012), step(pf.y, 0.012)), pt = 0.88 + 0.2 * bH(pid + 2.2);
+                float run = smoothstep(0.5, 0.9, bN(vec2(wu * 2.4, pid.y * 3.0 + 1.0))) * smoothstep(0.45, 1.0, pf.y);
+                outc = mix(base, vec3(0.4, 0.39, 0.37) / wvc, 0.5) * pt * mix(1.0, 0.92 + 0.16 * bN(cp * 14.0), fine); outc *= (1.0 - 0.55 * jn * mid) * (1.0 - 0.3 * run * mid) * (1.0 - 0.5 * crk);
+              } else { // boards: a shadow under each, butt joints, grain, paint flaking off to grey wood
+                float by = wv / 0.17, bi = floor(by), bfy = fract(by), jx = (wu + 1.7 * bH(vec2(bi, 5.0))) / 3.8, tone = 0.82 + 0.34 * bH(vec2(bi, floor(jx)));
+                float peel = smoothstep(0.6, 0.72, bN(cp * vec2(0.6, 2.6) + hb * 40.0)) * mid;
+                outc = mix(base * tone, vec3(0.2, 0.17, 0.14) / wvc * tone * 1.1, peel * 0.75) * mix(1.0, 0.88 + 0.24 * bN(vec2(wu * 1.3, wv * 46.0)), fine) * (1.0 - 0.5 * max(smoothstep(0.12, 0.0, bfy), step(fract(jx), 0.004)) * mid);
+              }
+              btex.rgb = mix(btex.rgb, outc, plain);
+            } }
           gMask = 1.0 - smoothstep(0.14, 0.3, bdat.r); gCell = floor(buv * vec2(4.0, 2.0)) + st * 17.0; gWuv = fract(buv * vec2(4.0, 2.0)); // the pane this pixel belongs to, and where on it
           { float hc = fract(sin(dot(gCell, vec2(127.1, 311.7))) * 43758.5453), hd = fract(hc * 57.31), fy = fract(buv.y * 2.0);
             vec3 blind = mix(vec3(0.74, 0.7, 0.62), vec3(0.5, 0.55, 0.6), hd); // curtains and blinds, drawn to a different height in each room
@@ -851,7 +899,7 @@ export function buildingMat({ kind = 'city', roof, em = null, emStr = 0, rough =
           #else
             vec3 vcc = vec3(1.0);
           #endif
-          vec3 under = mix(vec3(0.56, 0.36, 0.27), vec3(0.6, 0.57, 0.52), step(0.5, fract(vStyle * 0.37 + 0.2))); // what is under the plaster: brick in some houses, block in others
+          vec3 under = mix(vec3(0.56, 0.36, 0.27), vec3(0.6, 0.57, 0.52), step(0.5, fract(floor(vStyle + 0.05) * 0.37 + 0.2))); // what is under the plaster: brick in some houses, block in others
           float course = smoothstep(0.42, 0.5, abs(fract(vWP.y * 6.0) - 0.5)); under *= (0.72 + 0.4 * pk2) * (1.0 - 0.3 * course);
           diffuseColor.rgb = mix(diffuseColor.rgb, under / vcc, chip * 0.92);
           diffuseColor.rgb *= (1.0 - 0.5 * crack) * (1.0 - 0.32 * rim);
@@ -1052,12 +1100,84 @@ export function stdMat(color, rough = 0.8, metal = 0, opts = {}) { return new TH
 // prop material: vertex colours carry roughness in alpha
 export function propMat() {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0.06, map: tex('plaster') });
+  const worn = Q.level !== 'bassa'; // nothing that stands outdoors stays the colour it was painted: rain runs down it, dust and mud are thrown up from the ground
   m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n float pRough = vColor.a; diffuseColor.a = 1.0;')
+    if (worn) sh.vertexShader = 'varying vec3 vPW; varying float vPY;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      { vec4 w4 = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          w4 = instanceMatrix * w4;
+        #endif
+        vPW = (modelMatrix * w4).xyz; vPY = position.y; }`);
+    sh.fragmentShader = (worn ? 'varying vec3 vPW; varying float vPY;\nfloat pH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); } float pN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(pH(i), pH(i + vec2(1.0, 0.0)), f.x), mix(pH(i + vec2(0.0, 1.0)), pH(i + vec2(1.0, 1.0)), f.x), f.y); }\n' : '') + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n float pRough = vColor.a; diffuseColor.a = 1.0;' + (worn ? `
+      { float ppx = length(fwidth(vPW)), nr = 1.0 - smoothstep(0.03, 0.3, ppx);
+        if (nr > 0.0) { float g1 = pN(vec2((vPW.x + vPW.z) * 4.0, vPW.y * 0.55)), g2 = pN(vPW.xz * 1.3 + vPW.y * 1.1), splash = (1.0 - smoothstep(0.0, 0.5, vPY)) * (0.35 + 0.65 * g2);
+          vec3 pc = diffuseColor.rgb * (1.0 + nr * (0.2 * (g2 - 0.5) + 0.14 * (g1 - 0.5)));
+          diffuseColor.rgb = mix(pc, vec3(0.27, 0.235, 0.18) * (0.7 + 0.6 * g1), nr * splash * 0.42); pRough = mix(pRough, 1.0, nr * splash * 0.6); } }` : ''))
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = pRough;');
   };
-  m.customProgramCacheKey = () => 'prop';
+  m.customProgramCacheKey = () => 'prop' + (worn ? 'w' : '');
   return m;
+}
+
+// Pitched roofs are covered with something: curved clay tiles laid in channels and crests, flat interlocking tiles, corrugated sheet
+// that rusts from the laps, slate, thatch, wooden shingles. The covering is drawn in metres on the slope (so a big roof has more
+// tiles, not bigger ones), tilts the light across each crest and rib, and carries a ridge cap. The gable end below it is wall or boards.
+const ROOFM = {};
+export function roofMat(kind) {
+  if (ROOFM[kind]) return ROOFM[kind];
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uKind = { value: kind }; sh.uniforms.uSnowB = SNOW;
+    sh.vertexShader = 'varying vec3 vRW; varying float vRY;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      { vec4 w4 = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          w4 = instanceMatrix * w4;
+        #endif
+        vRW = (modelMatrix * w4).xyz; vRY = position.y; }`);
+    sh.fragmentShader = 'varying vec3 vRW; varying float vRY; uniform float uKind, uSnowB; float gNx = 0.0, gNy = 0.0, gRo = 0.85, gMe = 0.0; vec3 gRh = vec3(1.0, 0.0, 0.0), gRs = vec3(0.0, 0.0, 1.0);\nfloat rH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); } float rN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(rH(i), rH(i + vec2(1.0, 0.0)), f.x), mix(rH(i + vec2(0.0, 1.0)), rH(i + vec2(1.0, 1.0)), f.x), f.y); }\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      { vec3 rn = normalize(cross(dFdx(vRW), dFdy(vRW))); if (rn.y < 0.0) rn = -rn; vec3 tint = diffuseColor.rgb, col = tint;
+        float px = length(fwidth(vRW)), fine = 1.0 - smoothstep(0.02, 0.08, px), mid = 1.0 - smoothstep(0.08, 0.4, px), tv = 1.0 - smoothstep(0.04, 0.16, px); // tv: a tile is still bigger than a pixel, so each may have its own shade
+        if (rn.y < 0.2) { // the gable end
+          if (uKind > 3.5 || (uKind > 1.5 && uKind < 2.5)) { float bu = dot(vRW.xz, vec2(rn.z, -rn.x)) / 0.2; col = vec3(0.16, 0.12, 0.09) * (0.75 + 0.5 * rH(vec2(floor(bu), 3.0))) * (1.0 - 0.45 * step(fract(bu), 0.08) * fine) * mix(1.0, 0.85 + 0.3 * rN(vec2(bu * 3.0, vRW.y * 30.0)), fine); }
+          else col = mix(tint, vec3(0.48, 0.45, 0.4), 0.82) * (0.9 + 0.16 * rN(vec2(vRW.x + vRW.z, vRW.y) * 3.0)) * (1.0 - 0.25 * smoothstep(0.6, 0.9, rN(vec2(vRW.x + vRW.z, vRW.y) * 0.6)));
+        } else {
+          vec3 rh = normalize(vec3(rn.z, 0.0, -rn.x)), rs = cross(rn, rh); gRh = rh; gRs = rs; float ru = dot(vRW, rh), rv = dot(vRW, rs); vec2 q = vec2(ru, rv);
+          float moss = smoothstep(0.62, 0.86, rN(q * 0.35 + 3.0) * 0.6 + rN(q * 1.4) * 0.4) * mid, yk = length(vec2(dFdx(vRY), dFdy(vRY))) / max(px, 1e-5), dr = (1.0 - vRY) / max(yk, 1e-4); // dr: metres down the slope from the ridge
+          if (uKind < 0.5) { // coppi: channels and crests, each tile lapping the one below
+            float cu = ru / 0.21, ci = floor(cu), cf = fract(cu), rib = 1.0 - smoothstep(0.2, 0.5, fwidth(cu)), row = 1.0 - smoothstep(0.2, 0.5, fwidth(rv / 0.42)), tk = rib * row; // rib, row: the crests and the laps are still wider than a pixel on screen
+            float cv = rv / 0.42 + 0.37 * rH(vec2(ci, 1.0)), ri = floor(cv), rf = fract(cv), h = mix(0.5, rH(vec2(ci, ri)), tk), pt = rN(vec2(ci, ri) * 0.19 + 2.0), lap = smoothstep(0.14, 0.0, rf) * tk;
+            col = tint * (0.8 + 0.2 * h + 0.22 * (pt - 0.5)) * mix(vec3(1.0), vec3(1.12, 0.96, 0.82), mix(0.5, rH(vec2(ri, ci) + 4.0), tk) * 0.5 + pt * 0.5); col *= mix(0.86, 0.5 + 0.58 * sin(cf * 3.14159), rib) * (1.0 - 0.4 * lap); // tiles replaced over the years come in patches, not one by one
+            col = mix(col, vec3(0.1, 0.12, 0.05) * (0.7 + 0.6 * h), moss * 0.4); col = mix(col, tint * vec3(1.45, 1.2, 0.95), step(0.975, h) * 0.55 * tk); gNx = -cos(cf * 3.14159) * 0.75 * rib; gNy = lap * 0.3; gRo = 0.9;
+          } else if (uKind < 1.5) { // flat interlocking tiles in staggered rows
+            float rr2 = rv / 0.34, ri = floor(rr2), rf = fract(rr2), cu = ru / 0.23 + 0.5 * mod(ri, 2.0), ci = floor(cu), cf = fract(cu), rib = 1.0 - smoothstep(0.2, 0.5, fwidth(ru / 0.23)), row = 1.0 - smoothstep(0.2, 0.5, fwidth(rr2)), tk = rib * row, h = mix(0.5, rH(vec2(ci, ri)), tk), pt = rN(vec2(ci, ri) * 0.19 + 2.0);
+            col = tint * (0.82 + 0.2 * h + 0.2 * (pt - 0.5)); col *= (1.0 - 0.4 * max(smoothstep(0.09, 0.0, rf) * row, step(cf, 0.06) * tk)) * mix(1.0, 0.88 + 0.22 * rf, row); col = mix(col, vec3(0.1, 0.12, 0.05), moss * 0.35); gNy = (0.5 - rf) * 0.3 * row; gRo = 0.85;
+          } else if (uKind < 2.5) { // corrugated sheet: ribs down the slope, sheets lapped, rust creeping from the laps and the low edge
+            float su = ru / 0.9, sv = rv / 2.1 + 0.3 * rH(vec2(floor(su), 1.0)), h = rH(vec2(floor(su), floor(sv))), w = cos(ru * 41.9), rib = 1.0 - smoothstep(0.2, 0.5, fwidth(ru / 0.15));
+            float rust = smoothstep(0.52, 0.8, rN(q * 0.5 + h * 20.0) * 0.5 + rN(vec2(ru * 2.0, rv * 0.7) + 7.0) * 0.4 + 0.3 * smoothstep(0.3, 0.0, fract(sv)) + 0.12 * rH(vec2(floor(su), 9.0)));
+            col = mix(tint * (0.8 + 0.32 * h), vec3(0.17, 0.06, 0.025) * (0.7 + 0.6 * rN(q * 6.0)), rust); col *= mix(1.0, 0.76 + 0.24 * w, rib) * (1.0 - 0.38 * max(step(fract(su), 0.014), smoothstep(0.035, 0.0, fract(sv))) * mid);
+            gNx = sin(ru * 41.9) * 0.6 * rib; gRo = mix(0.4, 0.95, rust); gMe = mix(0.6, 0.0, rust);
+          } else if (uKind < 3.5) { // slate
+            float rr2 = rv / 0.21, ri = floor(rr2), rf = fract(rr2), cu = ru / 0.3 + 0.5 * mod(ri, 2.0), ci = floor(cu), cf = fract(cu), rib = 1.0 - smoothstep(0.2, 0.5, fwidth(ru / 0.3)), row = 1.0 - smoothstep(0.2, 0.5, fwidth(rr2)), tk = rib * row, h = mix(0.5, rH(vec2(ci, ri)), tk), pt = rN(vec2(ci, ri) * 0.19 + 2.0);
+            col = tint * (0.74 + 0.36 * h + 0.2 * (pt - 0.5)) * mix(vec3(1.0), vec3(0.9, 1.0, 1.12), mix(0.5, rH(vec2(ri, ci) + 2.0), tk)); col *= 1.0 - 0.45 * max(smoothstep(0.1, 0.0, rf) * row, step(cf, 0.035) * tk); col = mix(col, vec3(0.1, 0.12, 0.05), moss * 0.3); gNy = (0.5 - rf) * 0.22 * row; gRo = 0.6;
+          } else if (uKind < 4.5) { // thatch: laid in layers, combed down the slope
+            float lf = fract(rv / 0.55 + 0.2 * rN(vec2(ru * 0.8, 1.0))), sk = rN(vec2(ru * 34.0, rv * 2.2)) * 0.6 + rN(vec2(ru * 9.0, rv * 0.8)) * 0.4;
+            col = tint * mix(0.9, 0.62 + 0.6 * sk, max(fine, mid * 0.5)) * (0.74 + 0.34 * lf) * (1.0 - 0.35 * smoothstep(0.07, 0.0, lf) * mid); col = mix(col, vec3(0.1, 0.12, 0.05), moss * 0.3); gRo = 1.0;
+          } else { // wooden shingles, weathered silver here, still brown there
+            float rr2 = rv / 0.26, ri = floor(rr2), rf = fract(rr2), cu = ru / 0.13 + 0.5 * mod(ri, 2.0) + 0.3 * rH(vec2(ri, 6.0)), ci = floor(cu), cf = fract(cu), rib = 1.0 - smoothstep(0.2, 0.5, fwidth(ru / 0.13)), row = 1.0 - smoothstep(0.2, 0.5, fwidth(rr2)), tk = rib * row, h = mix(0.5, rH(vec2(ci, ri)), tk);
+            col = mix(tint, vec3(0.3, 0.29, 0.27), 0.55 * rN(q * 0.6 + 2.0)) * (0.72 + 0.42 * h); col *= 1.0 - 0.45 * max(smoothstep(0.1, 0.0, rf) * row, step(cf, 0.07) * tk); col = mix(col, vec3(0.1, 0.12, 0.05), moss * 0.4); gNy = (0.5 - rf) * 0.25 * row; gRo = 0.95;
+          }
+          if (dr < 0.2 && uKind < 3.5 && yk > 1e-4) { float seg = fract(ru / (uKind > 1.5 && uKind < 2.5 ? 1.8 : 0.42)); col = (uKind > 1.5 && uKind < 2.5 ? tint * 0.9 : tint * 1.06) * (0.8 + 0.3 * sin(dr / 0.2 * 1.5708)) * (1.0 - 0.4 * step(seg, 0.06) * fine); gNx = 0.0; gNy = 0.0; } // the ridge cap
+          { float wth = rN(q * 0.22 + 11.0) * 0.6 + rN(vec2(ru * 0.9, rv * 0.25) + 5.0) * 0.4; col *= 0.66 + 0.3 * wth; col = mix(col, vec3(dot(col, vec3(0.333))), 0.12 + 0.2 * (1.0 - wth)); } // sun, soot and rain: no roof keeps the colour it was laid with
+          col = mix(col, vec3(0.9, 0.92, 0.95), uSnowB * 0.92 * smoothstep(0.2, 0.5, rn.y));
+        }
+        diffuseColor.rgb = col; diffuseColor.a = 1.0; }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = gRo;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor = gMe;')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n if (gNx != 0.0 || gNy != 0.0) normal = normalize(normal + (viewMatrix * vec4(gRh, 0.0)).xyz * gNx + (viewMatrix * vec4(gRs, 0.0)).xyz * gNy);');
+  };
+  m.customProgramCacheKey = () => 'roof';
+  return (ROOFM[kind] = m);
 }
 
 /* ---------------- sky ---------------- */
