@@ -54,12 +54,11 @@ function roofKit(b, x, z, w, d, top, near) {
 
 // weighted pick
 const wpick = (arr) => { let t = 0; for (const [, w] of arr) t += w; let r = rnd() * t; for (const [v, w] of arr) { r -= w; if (r <= 0) return v; } return arr[0][0]; };
-// detailed tree near the camera, simple crown far away (level of detail is fixed because the camera does not move)
+// every tree is planted as its species; how much of it is drawn is decided frame by frame from where the camera is
 export function plantTree(x, z, h, sp, camX, camZ, tint) {
   if (!veg(1)) return;
-  const near = Math.hypot(x - camX, z - camZ) < Q.lod;
-  if (near) { const S = SPECIES[sp], wf = sp === 'poplar' ? rr(0.45, 0.6) : sp === 'acacia' ? rr(1.0, 1.25) : rr(0.8, 1.05); addProp('tree_' + sp, x, H(x, z) - 0.1, z, rr(0, 6.28), 1, { sx: h * wf, sy: h, sz: h * wf * rr(0.9, 1.1) }); }
-  else addProp('tree', x, H(x, z), z, rr(0, 6.28), h * (sp === 'poplar' ? 0.22 : 0.42), { sy: h, tint: tint ?? new THREE.Color(pick(['#55603a', '#4b5633', '#606a3e', '#46512f', '#5d6b3c'])).getHex() });
+  const wf = sp === 'poplar' ? rr(0.45, 0.6) : sp === 'acacia' ? rr(1.0, 1.25) : rr(0.8, 1.05);
+  addProp('tree_' + sp, x, H(x, z) - 0.1, z, rr(0, 6.28), 1, { sx: h * wf, sy: h, sz: h * wf * rr(0.9, 1.1), tint: tint ?? null });
 }
 // one plot of the city: an architectural archetype x facade style x colour x floors => thousands of different houses
 const PALC = ['#d8c7a6', '#c9b591', '#bba783', '#dfd4bd', '#b9a27e', '#cdb99a', '#a89779', '#e2dccf', '#a99678', '#c8b392', '#9d9488', '#b8b0a4', '#e8e2d6', '#d9c2a8', '#c4b8a8', '#d6cdb6', '#bfa58a', '#e0d0b8'];

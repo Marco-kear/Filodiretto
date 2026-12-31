@@ -254,6 +254,19 @@ body.cine #toasts{visibility:visible}body.cine #toasts .toast:not(.good){display
 #tzc{position:absolute;right:calc(8px + var(--sr));top:calc(50% - 110px);display:flex;flex-direction:column;gap:6px;pointer-events:auto}
 #tzc button,#tquit button{min-width:44px;height:40px;border-radius:10px;background:rgba(18,22,26,.82);color:#eee;border:1px solid rgba(255,255,255,.18);font:700 16px/1 "Barlow Condensed",sans-serif}
 #tquit{position:absolute;right:calc(60px + var(--sr));top:calc(50% - 110px);display:flex;flex-direction:column;gap:6px;pointer-events:auto}#tquit button{padding:0 14px;font-size:15px}
+#tjoy{position:absolute;left:calc(14px + var(--sl));bottom:calc(16px + var(--sb));width:132px;height:132px;border-radius:50%;background:radial-gradient(circle,rgba(17,18,12,.30) 55%,rgba(17,18,12,.62));border:1.5px solid rgba(228,211,168,.42);touch-action:none;pointer-events:auto;display:grid;place-items:center;z-index:3}
+#tjoy i{width:56px;height:56px;border-radius:50%;background:rgba(228,211,168,.82);box-shadow:0 3px 10px rgba(0,0,0,.4);pointer-events:none}
+#tjoy[hidden],#tcross[hidden]{display:none}
+#tcross{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;color:#f4eedc}
+#tcross i{position:absolute;left:-17px;top:-17px;width:34px;height:34px;border:2px solid currentColor;border-radius:50%;box-shadow:0 0 3px rgba(0,0,0,.7),inset 0 0 3px rgba(0,0,0,.7)}
+#tcross i::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:currentColor;box-shadow:0 0 3px #000}
+#tcross b{position:absolute;left:24px;top:-8px;font:700 14px/1 "Barlow Condensed",sans-serif;text-shadow:0 1px 2px #000;white-space:nowrap}
+#tcross.turn{color:#ffb24a}#tcross.foe{color:#ff5a48}#tcross.turn i{border-style:dashed}
+.tacsc #obj,.tacsc #score,.tacsc #civ,.tacsc #pause{display:none}.tacsc #hud .top{top:calc(76px + var(--st))}
+.tacsc #tbar{bottom:auto;top:calc(116px + var(--st));justify-content:center}
+.tacsc #tfeed{top:calc(172px + var(--st));max-width:min(300px,64vw)}.tacsc #toasts{top:calc(270px + var(--st))}.tacsc .tf:nth-last-child(n+3){display:none}
+.tacsc #hud .bot{justify-content:flex-end}.tacsc #bz{position:absolute;right:12px;bottom:106px;z-index:2}.tacsc #wbar{bottom:calc(158px + var(--sb));right:calc(92px + var(--sr))}.tacsc #wbar .cat{display:none}
+.noarm #wbar,.noarm #bf,.noarm #bw,.noarm #bz,.noarm #ammo{display:none!important}
 #tbar{position:absolute;left:0;right:0;bottom:calc(8px + var(--sb));display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:0 8px;pointer-events:auto}
 .tb{min-height:42px;padding:0 13px;border-radius:12px;background:rgba(22,26,30,.86);color:#eee;border:1px solid rgba(255,255,255,.18);font:700 16px/1 "Barlow Condensed",sans-serif}
 .tb.on{background:#e8dcb0;color:#1a1a12}.tb.go{background:#2f6a3a;border-color:#8fd08f}.tb.warn{background:#6a3a1a}.tb.warn.on{background:#ffb070;color:#2a1608}.tb.x{min-width:42px}
@@ -322,6 +335,8 @@ body.cine #toasts{visibility:visible}body.cine #toasts .toast:not(.good){display
   <div id="tzc"><button data-z="in">+</button><button data-z="out">−</button><button data-z="rot">⟲</button><button data-z="pause"><svg width="12" height="14" viewBox="0 0 12 14"><rect x="1" y="1" width="3.6" height="12" fill="currentColor"/><rect x="7.4" y="1" width="3.6" height="12" fill="currentColor"/></svg></button><button data-z="spd">1×</button><button data-z="menu">☰</button></div>
   <div id="tquit" hidden><button data-q="help">Come si gioca</button><button data-q="leave">Abbandona la battaglia</button></div>
   <div id="tsheet" hidden></div>
+  <div id="tcross" hidden><i></i><b id="tcd"></b></div>
+  <div id="tjoy" hidden aria-label="Levetta di guida"><i></i></div>
   <div id="tbar"></div>
   <div id="tbox" hidden></div>
 </div>
@@ -370,7 +385,7 @@ body.cine #toasts{visibility:visible}body.cine #toasts .toast:not(.good){display
 <div id="brief" hidden><h2 id="brieft"></h2><p id="briefp"></p></div>
 <div id="load">CARICAMENTO…</div>
 
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./air.js":"./air.js?v=74","./career.js":"./career.js?v=74","./engine.js":"./engine.js?v=74","./game.js":"./game.js?v=74","./life.js":"./life.js?v=74","./mapgen.js":"./mapgen.js?v=74","./maps.js":"./maps.js?v=74","./marks.js":"./marks.js?v=74","./nature.js":"./nature.js?v=74","./rigs.js":"./rigs.js?v=74","./roads.js":"./roads.js?v=74","./services.js":"./services.js?v=74","./traffic.js":"./traffic.js?v=74","./vm.js":"./vm.js?v=74","./water.js":"./water.js?v=74","./weather.js":"./weather.js?v=74","./world.js":"./world.js?v=74","./tacsim.js":"./tacsim.js?v=74"}}</script>
-<script type="module" src="./game.js?v=74"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","./air.js":"./air.js?v=76","./career.js":"./career.js?v=76","./engine.js":"./engine.js?v=76","./flora.js":"./flora.js?v=76","./game.js":"./game.js?v=76","./life.js":"./life.js?v=76","./mapgen.js":"./mapgen.js?v=76","./maps.js":"./maps.js?v=76","./marks.js":"./marks.js?v=76","./nature.js":"./nature.js?v=76","./rigs.js":"./rigs.js?v=76","./roads.js":"./roads.js?v=76","./services.js":"./services.js?v=76","./traffic.js":"./traffic.js?v=76","./vm.js":"./vm.js?v=76","./water.js":"./water.js?v=76","./weather.js":"./weather.js?v=76","./world.js":"./world.js?v=76","./tacsim.js":"./tacsim.js?v=76"}}</script>
+<script type="module" src="./game.js?v=76"></script>
 </body>
 </html>

@@ -164,6 +164,7 @@ G.setSize(W, H);
   G.DEPBOOM = wp('Deposito', 'shell', { dmg: 5, pen: 2, ap: 4, blast: 75, sup: 70, ind: true });
   G.NAP = wp('Napalm', 'bomb', { dmg: 2.6, pen: 1, ap: 1.2, blast: 30, sup: 70, ind: true, burn: [34, 42] });
   G.FUELBOOM = wp('Carburante', 'shell', { dmg: 3, pen: 1, ap: 2, blast: 30, sup: 50, ind: true, burn: [16, 22] });
+  G.SECB = wp('Esplosione secondaria', 'shell', { dmg: 1.1, pen: 0, ap: 0, blast: 13, sup: 24, ind: true, nofx: true });
   G.COOK = wp('Munizioni', 'shell', { dmg: 1.8, pen: 0, ap: 0, blast: 16, sup: 30, ind: true });
   G.STRIKES = [['bomb', 'Bombe', 'Quattro bombe pesanti: abbattono edifici e mezzi in un punto.'], ['rocket', 'Razzi', 'Una passata di razzi lungo una striscia: meglio contro colonne di mezzi.'], ['bb', 'Antibunker', 'Due bombe perforanti: sfondano bunker e cantine.'],
     ['nap', 'Napalm', 'Quattro contenitori incendiari lungo una striscia di 200 m: il fuoco brucia per 40 secondi, stana trincee e boschi.']];
@@ -309,6 +310,28 @@ G.setSize(W, H);
   // 7 macerie: i mezzi non passano (tranne il genio con la lama), la fanteria sì, piano.
   // 8 denti di drago: fermano i mezzi, non i fanti. 9 filo spinato: ferma i fanti, i mezzi lo schiacciano passando.
   G.PCOST = { veh: [1, 2.5, 3, 0, .6, .6, 0, 0, 0, 1.3], inf: [1, 1.3, 1.1, 0, .95, .95, 0, 1.8, 1.15, 0], eng: [1, 2.5, 3, 0, .6, .6, 0, 2.6, 5, 1.3] };
+  // Come si sceglie il percorso (la tabella sopra dice invece quanto si rallenta). I mezzi cercano la strada, asfaltata o sterrata, e
+  // tagliano per i campi solo quando la strada non c'è o il giro sarebbe più di tre volte tanto; la fanteria preferisce boschi, case e siepi.
+  G.WCOST = { veh: [1, 3.4, 3, 0, .3, .3, 0, 0, 0, 1.3], inf: [1, .92, .85, 0, 1.15, 1.1, 0, 1.4, 1.15, 0], eng: [1, 3.2, 3, 0, .3, .3, 0, 2.6, 5, 1.3] };
+  G.TRACKED = { tank: 1, heavy: 1, lt: 1, ifv: 1, aa: 1, how: 1, eng: 1, mcl: 1, tos: 1 };   // cingolati; gli altri mezzi sono ruotati
+  // La velocità di adesso (m/s): su asfalto quella vera del mezzo, sullo sterrato tre quarti, nei campi molto meno, soprattutto con le ruote.
+  G.topSpeed = (u, tc, dirt) => {
+    const d = u.d, on = tc === 4 || tc === 5; if (d.kind === 'air') return d.speed;
+    if (u.ride) return on ? 16.7 * (dirt ? .78 : 1) : (u.type === 'inf' ? 8.2 : 6.2) * Math.min(1, G.speedMul('veh', tc));
+    if (d.kind !== 'veh') return d.speed * G.speedMul(d.kind, tc);
+    return on && d.road ? d.road * (dirt ? .78 : 1) : d.speed * (G.TRACKED[u.type] ? .8 : .6) * Math.min(1, G.speedMul(d.clr ? 'eng' : 'veh', tc));
+  };
+  // Quanto è riparata ogni cella per chi va a piedi: meno di 1 lungo siepi, case, margini di bosco e avvallamenti, di più in mezzo ai campi nudi.
+  function coverField(M) {
+    if (M.icov) return M.icov; const n = M.gw * M.gh, gw = M.gw, gh = M.gh, t = M.terr, vd = M.vd, hc = M.hc, a = M.icov = new Float32Array(n);
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const k = y * gw + x, v = vd ? vd[k] : 0; let c = 1.3;
+      if (t[k] === 1 || t[k] === 2) c = .85; else if (v > 100) c = .8; else if (v > 35) c = .95;
+      if (c > .9 && x > 0 && y > 0 && x < gw - 1 && y < gh - 1) for (const j of [k - 1, k + 1, k - gw, k + gw]) if (t[j] === 6 || t[j] === 1 || t[j] === 7 || (vd && vd[j] > 80)) { c = .88; break; }
+      if (x > 5 && y > 5 && x < gw - 6 && y < gh - 6) { const m = (hc[k - 6] + hc[k + 6] + hc[k - 6 * gw] + hc[k + 6 * gw]) / 4 - hc[k]; if (m > 1) c *= .87; else if (m < -1) c *= 1.12; }   // un fosso ripara, un crinale espone
+      a[k] = c; }
+    return a;
+  }
+  G.coverField = coverField;
   G.pk = u => u.d.clr ? 'eng' : u.ride ? 'veh' : u.d.kind;   // come cerca la strada: a piedi, sul mezzo, col genio
   G.inRear = (side, x) => side ? x > W * .75 : x < W * .25;
   G.speedMul = function (kind, c) { const p = G.PCOST[kind]; return p && p[c] ? 1 / p[c] : .35; };
@@ -316,10 +339,11 @@ G.setSize(W, H);
   let PF = null;
   G.findPath = function (M, x0, y0, x1, y1, kind, road) {
     if (kind === 'air') return [{ x: x1, y: y1 }];
-    const gw = M.gw, gh = M.gh, terr = M.terr, n = gw * gh, pc = G.PCOST[kind] || G.PCOST.veh, long = Math.hypot(x1 - x0, y1 - y0) > 700;
-    // Sulle lunghe distanze la fanteria cerca le strade, dove viaggia in camion.
-    const cost = road ? [pc[0], pc[1], pc[2], 0, .22, .22, 0, pc[7], pc[8], pc[9]] : kind === 'inf' && long ? [pc[0], pc[1], pc[2], 0, .3, .3, 0, pc[7], pc[8], pc[9]] : pc, av = M.av || null;
-    const minc = Math.min(cost[4], cost[0]), hc = long ? minc * 1.5 + .12 : minc;
+    const gw = M.gw, gh = M.gh, terr = M.terr, n = gw * gh, pc = G.WCOST[kind] || G.WCOST.veh, long = Math.hypot(x1 - x0, y1 - y0) > 700, foot = kind === 'inf' && !road;
+    // «Strada»: quasi solo strade. A piedi: la via più corta tra quelle riparate, lontano dagli occhi dei nemici che si conoscono.
+    const cost = road ? [pc[0], pc[1], pc[2], 0, kind === 'inf' ? .45 : .17, kind === 'inf' ? .45 : .17, 0, pc[7], pc[8], pc[9]] : pc, av = M.av || null;
+    const mul = foot ? coverField(M) : null, ex = foot && M.ex ? M.ex : null;
+    const minc = Math.min(cost[4], cost[0]), hc = foot ? (long ? 1 : .72) : long ? minc * 1.5 + .12 : minc;
     const s = M.near(x0, y0, kind); let t = M.near(x1, y1, kind);
     let end = M.idx(x1, y1) === t ? { x: x1, y: y1 } : M.center(t);
     if (s === t) return [end];
@@ -358,13 +382,13 @@ G.setSize(W, H);
     g[s] = 0; seen[s] = st; from[s] = -1; push(0, s); let near = s, nd = 1e9, found = false;
     while (hf.length) {
       const c = pop(); if (c === t) { found = true; break; } if (closed[c] === st) continue; closed[c] = st;
-      const cx = c % gw, cy = c / gw | 0, cc = cost[terr[c]] || 1;
+      const cx = c % gw, cy = c / gw | 0, cc = (cost[terr[c]] || 1) * (mul ? mul[c] * (ex ? ex[(cy >> 3) * M.exw + (cx >> 3)] : 1) : 1);
       { const ax = Math.abs(cx - tx), ay = Math.abs(cy - ty), h = ax + ay; if (h < nd) { nd = h; near = c; } }
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue;
         const X = cx + dx, Y = cy + dy; if (X < 0 || Y < 0 || X >= gw || Y >= gh) continue;
         const j = Y * gw + X; if (closed[j] === st) continue;
-        const cj = cost[terr[j]]; if (!cj) continue;
+        let cj = cost[terr[j]]; if (!cj) continue; if (mul) cj *= mul[j] * (ex ? ex[(Y >> 3) * M.exw + (X >> 3)] : 1);
         if (dx && dy && (!cost[terr[cy * gw + X]] || !cost[terr[Y * gw + cx]])) continue;
         const ng = g[c] + (cj + cc) * (dx && dy ? .7071 : .5) + (av && av[j] ? 12 : 0);   // i campi minati noti si aggirano
         if (seen[j] !== st || ng < g[j]) {
@@ -452,7 +476,7 @@ G.setSize(W, H);
       goal: o.mode === 'kill' ? [2500, 4500, 7000][o.len] : [1500, 2500, 4000][o.len], limit: [1500, 2400, 3600, Infinity][o.time ?? o.len], conqT: [0, 0], works: [], deb: new Map(),
       avail: [Object.assign({}, dk[0].a), Object.assign({}, dk[1].a, o.diff ? {} : { irbm: 0, tbm: Math.min(1, dk[1].a.tbm || 0), cru: Math.min(1, dk[1].a.cru || 0), tos: Math.min(1, dk[1].a.tos || 0) })],
       strikes: [dk[0].strikes, Math.round(dk[1].strikes * [.5, .8, 1][o.diff])], strikeCd: [0, o.diff ? 0 : 240], nextId: 1, deck: dk,
-      obs: new Map(), mines: new Map(), mk: [new Uint8Array(M.gw * M.gh), new Uint8Array(M.gw * M.gh)], burns: [],
+      obs: new Map(), mines: new Map(), mk: [new Uint8Array(M.gw * M.gh), new Uint8Array(M.gw * M.gh)], burns: [], secs: [],
       stats: [{ lost: 0, kills: 0, lostVal: 0, wn: 0, wsaved: 0, wdead: 0 }, { lost: 0, kills: 0, lostVal: 0, wn: 0, wsaved: 0, wdead: 0 }],
       acc: { vis: 0, tg: 0, sec: 0, inc: 0 }, winner: -1,
       zones: M.zones.map(z => Object.assign({ own: -1, prog: 0, cs: -1, cont: false }, z))
@@ -531,7 +555,16 @@ G.setSize(W, H);
 
   // Percorsi di un gruppo. Le pedine vicine che vanno lontano condividono un tronco: lo raggiungono poco più
   // avanti e lo lasciano poco prima della meta. Così un ordine a cinquanta pedine costa pochi calcoli lunghi.
-  function groupPaths(S, units, dest, road) { const M = S.map; M.av = units.length && !units[0].d.mcl ? S.mk[units[0].side] : null; try { groupPaths0(S, units, dest, road); } finally { M.av = null; } }
+  function groupPaths(S, units, dest, road) { const M = S.map; M.av = units.length && !units[0].d.mcl ? S.mk[units[0].side] : null; M.ex = !road && units.some(u => u.d.kind === 'inf' && !u.ride) ? exposure(S, units[0].side) : null; try { groupPaths0(S, units, dest, road); } finally { M.av = null; M.ex = null; } }
+  // Dove si è visti: per ogni quadretto di 80 metri, quanti nemici conosciuti lo tengono sotto gli occhi. Si rifà ogni otto secondi, solo se serve.
+  function exposure(S, side) {
+    const M = S.map, E = S.expo || (S.expo = [null, null]); if (E[side] && S.t - E[side].t < 8) return E[side].a;
+    const w = M.exw = Math.ceil(M.gw / 8), h = Math.ceil(M.gh / 8), a = new Float32Array(w * h).fill(1); let any = 0;
+    for (const e of S.units) { if (!e.alive || e.side === side || !e.spotted || !e.d.w.length || e.d.w[0].ind || e.d.jet) continue; if (++any > 10) break;
+      const R = Math.min(900, Math.max(450, (e.d.opt || 900) * .5)), r = Math.ceil(R / 80), cx = (e.x / 80) | 0, cy = (e.y / 80) | 0;
+      for (let y = Math.max(0, cy - r); y <= Math.min(h - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(w - 1, cx + r); x++) { const X = Math.min(W - 5, x * 80 + 40), Y = Math.min(H - 5, y * 80 + 40); if (Math.hypot(X - e.x, Y - e.y) > R || !G.los(S, e.x, e.y, X, Y, eyeH(e), 1.2)) continue; a[y * w + x] = Math.min(3, a[y * w + x] + .85); } }
+    E[side] = { t: S.t, a }; return a;
+  }
   function groupPaths0(S, units, dest, road) {
     const M = S.map, trunks = [];
     for (const u of units) {
@@ -770,7 +803,7 @@ G.setSize(W, H);
     for (const u of U) {
       if (!u.alive || u.d.jet || !u.d.w.length) continue;
       u.engaged = false;
-      if (u.hold || u.rout > 0 || u.cq || u.ride || (u.callT && u.callT - S.t < 3) || (u.dry && u.d.kind === 'air')) { u.wt.fill(null); continue; }
+      if (u.hold || u.man || u.rout > 0 || u.cq || u.ride || (u.callT && u.callT - S.t < 3) || (u.dry && u.d.kind === 'air')) { u.wt.fill(null); continue; }
       const rb = G.floorRange(u), al = eyeH(u);
       for (let i = 0; i < u.d.w.length; i++) {
         const w = u.d.w[i]; if (w.ind) continue;
@@ -849,7 +882,7 @@ G.setSize(W, H);
       for (const u of S.units) {
         if (!u.alive || u.d.kind === 'air' || (u.inb && u.inb.bunker)) continue; const dx = u.x - b.x; if (dx > b.r || dx < -b.r || Math.hypot(dx, u.y - b.y) > b.r) continue;
         const arm = u.d.armor, k = u.d.kind === 'inf' ? (u.inb ? .25 : .42) : arm >= 2 ? .1 : arm === 1 ? .22 : .5, h0 = u.hp;
-        u.hp -= k; u.lastHit = S.t; u.sup = Math.min(100, u.sup + 16 * S.supMul[u.side]); if (u.d.kind === 'inf') casualties(S, u, h0); if (u.hp <= 0) kill(S, u, null);
+        u.hp -= k; u.lastHit = S.t; u.sup = Math.min(100, u.sup + 16 * S.supMul[u.side]); if (u.d.kind === 'inf') casualties(S, u, h0); if (u.hp <= 0) kill(S, u, null); else if (u.d.kind === 'veh' && Math.random() < (arm >= 2 ? .02 : arm === 1 ? .05 : .12)) ignite(S, u, null);
       }
       for (let q = 0; q < 2; q++) { const a = Math.random() * 6.283, r = Math.random() * b.r, x = clamp(b.x + Math.cos(a) * r, 1, W - 1), y = clamp(b.y + Math.sin(a) * r, 1, H - 1), i = M.idx(x, y);
         if (M.terr[i] === 1) { const c = M.center(i); M.terr[i] = 0; M.oh[i] = 0; if (M.vd) M.vd[i] = 0; S.lv = (S.lv || 0) + 1; S.cleared.push(i); S.ev.push({ k: 'clear', i, x: c.x, y: c.y, burn: 1 }); }
@@ -870,7 +903,8 @@ G.setSize(W, H);
     if (dm <= 0) return;
     const h0 = e.hp; e.hp -= dm; e.lastDm = dm; if (e.d.kind === 'inf') casualties(S, e, h0);
     if (e.hp <= 0) kill(S, e, src);
-    else if (e.d.kind === 'veh' && e.d.speed > 0 && e.hp < e.d.hp * .5 && !e.ret && S.t - e.manT > 30) e.retReq = 'dmg';   // malconcio: va a farsi riparare
+    else if (e.d.kind === 'veh' && dm > 1.2 && e.hp < e.d.hp * .45 && Math.random() < .3) ignite(S, e, src);
+    if (e.alive && e.d.kind === 'veh' && e.d.speed > 0 && e.hp < e.d.hp * .5 && !e.ret && S.t - e.manT > 30) e.retReq = 'dmg';   // malconcio: va a farsi riparare
   }
   // Ogni punto di forza di una squadra è un uomo. Chi cade è ferito sei volte su dieci (mai se viaggiava sul camion):
   // resta a terra e perde sangue, finché un compagno non lo trascina al riparo e lo medica, o i barellieri lo portano via.
@@ -984,18 +1018,32 @@ G.setSize(W, H);
     }
   }
 
-  function kill(S, e, src) {
-    e.alive = false; e.hp = 0; leave(e);
+  // Un mezzo prende fuoco: per le schegge roventi e l'onda d'urto di un colpo caduto vicino, o per un colpo che lo ha passato. L'equipaggio prova a
+  // spegnere (nei corazzati c'è l'impianto antincendio); se non ci riesce, dopo qualche secondo il fuoco arriva al carburante e alle munizioni.
+  function ignite(S, e, src) {
+    if (!e.alive || e.brn || e.d.kind !== 'veh' || e.d.depot) return; const a = e.d.armor, dur = 5 + Math.random() * (a ? 9 : 6);
+    e.brn = { t: 0, dur, out: Math.random() < (a >= 2 ? .45 : a === 1 ? .3 : .12) ? dur * (.4 + .5 * Math.random()) : 0, src: src && src.side !== undefined ? src : null }; S.ev.push({ k: 'ignite', u: e });
+  }
+  G.igniteExt = ignite;
+  function burnUnit(S, u, dt) {
+    const b = u.brn; b.t += dt; u.sup = Math.max(u.sup, 40); u.lastHit = S.t;
+    if (b.out && b.t >= b.out) { u.brn = null; u.hp = Math.max(.5, u.hp - .8); S.ev.push({ k: 'fireout', u }); return; }
+    if (b.t >= b.dur) kill(S, u, b.src && b.src.alive !== undefined ? b.src : null, true);
+  }
+  function kill(S, e, src, fire) {
+    e.alive = false; e.hp = 0; leave(e); e.brn = null;
     if (e.teams) { for (const tm of e.teams) { tm.w.team = null; if (tm.w.st === 4) tm.w.st = 3; } e.teams = []; }
     S.stats[e.side].lost++; S.stats[e.side].lostVal += e.d.cost;
     if (src) { src.kills++; S.stats[src.side].kills++; }
     if (S.opts.mode === 'kill') S.score[1 - e.side] += e.d.cost;
     S.fx.push({ k: 'boom', x: e.x, y: e.y, r: e.d.kind === 'inf' ? 12 : 38, t: 0, dur: .8, veh: e.d.kind === 'veh' });
-    if (e.d.kind === 'veh') { S.decals.push({ x: e.x, y: e.y, r: 5, wreck: 1, t: S.t }); if (S.decals.length > 220) S.decals.shift(); addFire(S, e.x, e.y, 30 + Math.random() * 30, 1, true); }
+    if (e.d.kind === 'veh') { S.decals.push({ x: e.x, y: e.y, r: 5, wreck: 1, t: S.t }); if (S.decals.length > 220) S.decals.shift(); addFire(S, e.x, e.y, 150 + Math.random() * 120, 1, true); }
     // Come muore un mezzo: le munizioni a bordo esplodono (la torretta salta), brucia, oppure resta fermo e fumante con i portelli aperti.
     // I camion dei rifornimenti portano carburante e munizioni: esplodono e incendiano attorno.
     let how = '';
-    if (e.d.kind === 'veh') how = e.d.depot ? 'depot' : e.d.stock ? 'fuel' : e.d.mag && Math.random() < (e.d.w[0] && e.d.w[0].ind && e.ammo[0] > 0 ? .8 : .45 + Math.min(.3, (e.lastDm || 0) * .05)) ? 'cook' : Math.random() < .6 ? 'burn' : 'ko';
+    if (e.d.kind === 'veh') how = e.d.depot ? 'depot' : e.d.stock ? 'fuel' : e.d.mag && (fire ? Math.random() < .8 : Math.random() < (e.d.w[0] && e.d.w[0].ind && e.ammo[0] > 0 ? .8 : .45 + Math.min(.3, (e.lastDm || 0) * .05))) ? 'cook' : fire || Math.random() < .8 ? 'burn' : 'ko';
+    // Poi una o due esplosioni secondarie: il carburante, le munizioni rimaste, le bombole. Anche chi sembrava solo fermo e fumante finisce così.
+    if (e.d.kind === 'veh' && how !== 'depot') { const n2 = Math.random() < .55 ? 2 : 1; let t = S.t + (how === 'ko' ? 4 + Math.random() * 6 : 1.8 + Math.random() * 3.5); for (let i = 0; i < n2; i++) { S.secs.push({ t, u: e, x: e.x, y: e.y, i, n: n2 }); t += 2.5 + Math.random() * 6.5; } }
     S.ev.push({ k: 'dead', u: e, x: e.x, y: e.y, how });
     if (how === 'fuel') { blast(S, e.x, e.y, G.FUELBOOM, 2, src); addBurn(S, e.x, e.y, 16, 22); }
     else if (how === 'cook') blast(S, e.x, e.y, G.COOK, 2, src);
@@ -1034,7 +1082,7 @@ G.setSize(W, H);
   }
 
   function blast(S, x, y, w, side, src) {
-    S.fx.push({ k: 'boom', x, y, r: w.blast, t: 0, dur: .7, wk: w.kind, sx: src && !w.ind && src.alive !== undefined ? src.x : undefined, sy: src && !w.ind ? src.y : undefined });   // sx, sy: da dove viene un colpo a tiro teso
+    S.fx.push({ k: 'boom', x, y, r: w.blast, t: 0, dur: .7, wk: w.kind, veh: w.nofx || undefined, sx: src && !w.ind && src.alive !== undefined ? src.x : undefined, sy: src && !w.ind ? src.y : undefined });   // sx, sy: da dove viene un colpo a tiro teso
     S.decals.push({ x, y, r: w.blast * .32, t: S.t, big: w.blast >= 55 }); if (S.decals.length > 220) S.decals.shift();
     S.ev.push({ k: 'boom', x, y, big: w.blast >= 55 });
     // Quanto fa male un colpo caduto vicino dipende da cosa è e da chi c'è. Tre fasce attorno al punto d'arrivo: il centro (un ottavo
@@ -1052,7 +1100,8 @@ G.setSize(W, H);
         const pf = w.pen >= arm ? 1 : w.pen === arm - 1 ? .3 : R >= 55 ? .12 : 0;
         if (d <= core) dm = w.ap * pf;
         else if (d <= near) dm = w.ap * pf * .55 * (1 - (d - core) / (near - core));
-        else if (arm === 1 && w.pen >= 1) dm = w.ap * .1 * (1 - q);
+        else if (arm === 1 && (w.pen >= 1 || R >= 28)) dm = Math.max(w.pen >= 1 ? w.ap * .1 * (1 - q) : 0, .5 * Math.min(1, R / 55) * (1 - q));
+        else if (arm === 2 && R >= 38 && d <= R * .6) dm = .35 * Math.min(1.4, R / 60) * (1 - q);                          // l'onda d'urto di un grosso calibro scuote anche un carro
         if (d <= near && R >= 28 && !w.gren) { const pc = (1 - d / near) * Math.min(1, R / 60) * (arm >= 3 ? .5 : arm === 2 ? .7 : 1); if (Math.random() < pc * .55) comp(S, e, 'imm'); if (Math.random() < pc * .35) comp(S, e, 'opt'); }
       } else if (e.d.kind === 'veh') {
         dm = w.dmg * (d <= core ? 1.2 : Math.pow(1 - q, 1.3)); if (d <= near && R >= 16 && Math.random() < .4) comp(S, e, 'imm');
@@ -1061,6 +1110,8 @@ G.setSize(W, H);
         if (e.tr && d < 6 && !w.gren) dm *= 2.2;                                   // caduto proprio dentro la trincea
       }
       hurt(S, e, dm, w.sup * (1 - .7 * q), src);
+      // Schegge roventi nei serbatoi, nei pneumatici, nel vano motore: più il colpo è grosso e vicino, più è facile che il mezzo prenda fuoco.
+      if (e.alive && e.d.kind === 'veh' && !w.gren && !w.nofx && R >= 14) { const E = Math.min(1.5, R / 55), k = 1 - q; if (Math.random() < (arm === 0 ? .42 * E * Math.pow(k, 1.2) : arm === 1 ? .24 * E * Math.pow(k, 1.6) : arm === 2 ? (d <= near * 1.5 ? .13 * E * k : 0) : d <= near ? .07 * E : 0) + (w.burn ? .3 * k : 0)) ignite(S, e, src); }
     }
     // Trincee: un colpo grosso sul tracciato fa franare le pareti. Chi è dentro resta sepolto o scoperto; il tratto franato ripara
     // poco e, se crolla del tutto, non si può più occupare finché non lo si riscava (a mano un minuto e più, con l'escavatore pochi secondi).
@@ -1165,7 +1216,7 @@ G.setSize(W, H);
     for (let i = 0; i < d.w.length; i++) if (u.wcd[i] > 0) u.wcd[i] -= dt;
     if (u.rout > 0) return;
     if (u.fire) { indirect(S, u, dt); return; }
-    if (u.hold || u.ride || u.cq) return;
+    if (u.hold || u.man || u.ride || u.cq) return;
     const rb = G.floorRange(u);
     for (let i = 0; i < d.w.length; i++) {
       const w = d.w[i], e = u.wt[i]; if (!e || w.ind || u.wcd[i] > 0) continue;
@@ -1215,7 +1266,8 @@ G.setSize(W, H);
     // Fumogeni: il carro che vede partire un missile verso di sé (o che incassa un colpo) si copre col fumo.
     if (u.smkReq && S.t >= u.smkReq) { u.smkReq = 0; u.smkT = S.t; S.smokes.push({ x: u.x + Math.cos(u.aim) * 14, y: u.y + Math.sin(u.aim) * 14, r: 36, t: 0, dur: 24, small: true }); S.ev.push({ k: 'smokepop', u }); u.covT = -99; }
     if (d.kind === 'air' && d.fuel && !u.dry) { u.fuel -= dt; if (u.fuel <= 0) { u.fuel = 0; u.dry = true; S.ev.push({ k: 'nofuel', u }); } }
-    if (u.imm || u.dry) { if (u.path) { u.path = null; u.ord = null; } u.job = null; u.mv = false; u.still += dt; if (S.t - u.lastFire > 1.5) u.aim = turn(u.aim, u.face, 3 * dt); return; }   // cingolo rotto o serbatoio vuoto: fermo
+    if (u.drv) { drive(S, u, dt); return; }
+    if (u.imm || u.dry) { if (u.path) { u.path = null; u.ord = null; } u.job = null; u.mv = false; u.still += dt; if (!u.man && S.t - u.lastFire > 1.5) u.aim = turn(u.aim, u.face, 3 * dt); return; }   // cingolo rotto o serbatoio vuoto: fermo
     if (u.job && jobStep(S, u, dt)) return;
     const o = u.ord;
     if (o && o.tgt) {
@@ -1243,9 +1295,9 @@ G.setSize(W, H);
         const ax = u.x + dx / (dd || 1) * 14, ay = u.y + dy / (dd || 1) * 14;
         if (ax > 0 && ay > 0 && ax < W && ay < H && M.terr[M.idx(ax, ay)] === 7) { u.rpT = S.t; const e = u.path[u.path.length - 1]; u.path = G.findPath(M, u.x, u.y, e.x, e.y, G.pk(u), false); u.pi = 0; S.ev.push({ k: 'blocked', u }); return; }
       }
-      // Su strada i mezzi tengono la loro velocità di strada; la fanteria sul suo mezzo fa i 60 all'ora, fuori strada 30-36.
+      // Su strada i mezzi tengono la loro velocità di strada, sullo sterrato un po' meno, nei campi molto meno (G.topSpeed).
       const onRoad = tc === 4 || tc === 5;
-      const sp = (d.kind === 'air' ? d.speed : u.ride ? (onRoad ? 16.7 : (u.type === 'inf' ? 10 : 8) * Math.min(1, G.speedMul('veh', tc))) : d.kind === 'veh' && onRoad && d.road ? d.road : d.speed * G.speedMul(d.clr ? 'eng' : d.kind, tc)) * (u.rout > 0 ? 1.15 : ST_SPD[u.st]);
+      const sp = G.topSpeed(u, tc, onRoad && M.dirt && M.dirt[M.idx(u.x, u.y)]) * (u.rout > 0 ? 1.15 : ST_SPD[u.st]);
       // Le salite ripide rallentano i mezzi: oltre il 10% di pendenza la velocità cala, fino a meno della metà.
       let sk = 1; if (d.kind === 'veh' || u.ride) { const sl = (M.hc[M.idx(clamp(u.x + dx / (dd || 1) * 12, 1, W - 1), clamp(u.y + dy / (dd || 1) * 12, 1, H - 1))] - M.hc[M.idx(u.x, u.y)]) / 12; if (sl > .1) sk = Math.max(.4, 1 - (sl - .1) * 2.4); }
       const step = sp * dt * sk;
@@ -1253,6 +1305,7 @@ G.setSize(W, H);
       // la tappa si dà per fatta. Altrimenti chi arriva secondo spinge all'infinito e non risulta mai fermo.
       if (u.bp !== u.path || u.bi !== u.pi) { u.bp = u.path; u.bi = u.pi; u.bd = dd; u.bt = 0; }
       else if (dd < u.bd - .4) { u.bd = dd; u.bt = 0; } else u.bt += dt;
+      if (u.bt > 4 && dd >= 42 && d.kind !== 'air') { const e = u.path[u.path.length - 1]; u.path = G.findPath(M, u.x, u.y, e.x, e.y, G.pk(u), false); u.pi = 0; u.bt = 0; return; }   // fermo da quattro secondi lontano dalla tappa: si rifà la strada da qui
       const jam = u.bt > 1.2 && dd < 42;
       if (dd <= step || jam) {
         if (!jam) { u.x = p.x; u.y = p.y; }
@@ -1275,19 +1328,55 @@ G.setSize(W, H);
           else if (u.ord && (!u.ord.tgt || !u.ord.tgt.spotted)) u.ord = null;
         }
       } else {
-        u.x += dx / dd * step; u.y += dy / dd * step;
+        // Tagliando una curva non si finisce in acqua: se il passo porta in una cella d'acqua si scivola lungo la riva, un asse per volta.
+        let nx = u.x + dx / dd * step, ny = u.y + dy / dd * step;
+        if (d.kind !== 'air' && tc !== 3 && M.terr[M.idx(nx, ny)] === 3) { if (M.terr[M.idx(nx, u.y)] !== 3 && Math.abs(dx) > .5) { ny = u.y; nx = u.x + Math.sign(dx) * step; } else if (M.terr[M.idx(u.x, ny)] !== 3 && Math.abs(dy) > .5) { nx = u.x; ny = u.y + Math.sign(dy) * step; }
+          else { // chiuso in un angolo della riva: si punta al centro della cella asciutta vicina che avvicina di più alla tappa
+            const cx = (u.x / C) | 0, cy = (u.y / C) | 0, pc = G.PCOST[G.pk(u)]; let bx = -1, by = -1, bd = 1e9;
+            for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = cx + a, Y = cy + b; if ((!a && !b) || X < 0 || Y < 0 || X >= M.gw || Y >= M.gh || !pc[M.terr[Y * M.gw + X]]) continue; const q = Math.hypot((X + .5) * C - p.x, (Y + .5) * C - p.y); if (q < bd) { bd = q; bx = (X + .5) * C; by = (Y + .5) * C; } }
+            if (bx >= 0) { const l = Math.hypot(bx - u.x, by - u.y) || 1; nx = u.x + (bx - u.x) / l * step; ny = u.y + (by - u.y) / l * step; if (M.terr[M.idx(nx, ny)] === 3) { nx = u.x; ny = u.y; } } } }
+        u.x = nx; u.y = ny;
         u.face = turn(u.face, Math.atan2(dy, dx), (d.kind === 'veh' ? 3.5 : 8) * dt);
       }
       mv = true;
       if (d.kind === 'veh' && d.fuel) { u.fuel -= step * (onRoad ? 1 : 1.4); if (u.fuel <= 0) { u.fuel = 0; u.dry = true; u.path = null; u.ord = null; S.ev.push({ k: 'nofuel', u }); } }
       if (d.kind !== 'air') { const ck = M.idx(u.x, u.y); if (ck !== u.ck) { u.ck = ck; cellEnter(S, u, ck); if (!u.alive) return; } }
     } else { u.ride = !!u.mnt; if (u.engaged && d.kind === 'veh') u.face = turn(u.face, u.aim, 1.5 * dt); }
-    if (S.t - u.lastFire > 1.5) u.aim = turn(u.aim, u.face, 3 * dt);
+    if (!u.man && S.t - u.lastFire > 1.5) u.aim = turn(u.aim, u.face, 3 * dt);
     u.mv = mv; u.still = mv ? 0 : u.still + dt;
     // La seconda squadra che aggira il nemico: avanza di nascosto verso il fianco mentre la prima lo tiene inchiodato.
     if (u.flk) { const f = u.flk, tx = f.ph === 'back' ? u.x : f.tx, ty = f.ph === 'back' ? u.y : f.ty, dd = Math.hypot(tx - f.x, ty - f.y), st = (f.ph === 'back' ? 2.4 : 1.7) * dt;
       if (dd > st) { f.x += (tx - f.x) / dd * st; f.y += (ty - f.y) / dd * st; f.mv = true; } else { f.x = tx; f.y = ty; f.mv = false; if (f.ph === 'go') { f.ph = 'in'; S.ev.push({ k: 'flankin', u, e: f.e }); } } }
   }
+  // Ostacolo vero per chi guida: le case con la loro pianta esatta (non il quadretto di dieci metri), l'acqua, le macerie, i denti di drago.
+  function solid(S, u, x, y) {
+    const M = S.map, kind = G.pk(u); if (x < 10 || y < 10 || x > W - 10 || y > H - 10) return true; if (kind === 'air') return false;
+    const pc = G.PCOST[kind], pad = kind === 'inf' ? .8 : 2;
+    for (const [a, b] of [[0, 0], [pad, 0], [-pad, 0], [0, pad], [0, -pad]]) { const k = M.idx(x + a, y + b), t = M.terr[k]; if (t !== 6) continue; const B = M.bAt && M.bAt[k] >= 0 ? S.blds[M.bAt[k]] : null; if (!B) { if (!a && !b) return true; continue; } if (!B.dead && Math.abs(x - B.x) < B.w / 2 + pad && Math.abs(y - B.y) < B.h / 2 + pad) return true; }
+    const t = M.terr[M.idx(x, y)]; return t !== 6 && !pc[t];
+  }
+  // Pedina guidata dal giocatore in terza persona. u.drv: { thr, str } volante e acceleratore, oppure { x, y } la direzione voluta sul terreno;
+  // aim = dove guarda la torretta. Accelera, frena, sterza da ferma solo se cingolata; contro un muro si ferma o ci striscia lungo.
+  function drive(S, u, dt) {
+    const M = S.map, d = u.d, D = u.drv, veh = d.kind === 'veh' || !!u.mnt, trk = !!G.TRACKED[u.type] && !u.mnt; u.ride = !!u.mnt; u.path = null; u.ord = null; u.job = null; u.ret = null; u.retReq = null; u.dig = null; u.manT = S.t;
+    const tc = d.kind === 'air' ? 0 : G.terrAt(M, u.x, u.y), k0 = M.idx(u.x, u.y); let vm = u.imm || u.dry ? 0 : G.topSpeed(u, tc === 6 ? 2 : tc, M.dirt && M.dirt[k0]); if (d.kind === 'inf' && !u.mnt) vm *= D.run ? 1.9 : 1.15;
+    let v = u.vel || 0, want = 0, ang = u.face;
+    if (veh && D.thr !== undefined) { want = D.thr >= 0 ? D.thr * vm : D.thr * vm * .35; u.face = turn(u.face, u.face + (D.str || 0) * (v < -.3 && !trk ? -1 : 1), (trk ? .95 : Math.min(1, Math.abs(v) / 4) * .95) * dt * Math.abs(D.str || 0)); ang = u.face; }
+    else { const m = Math.min(1, Math.hypot(D.x || 0, D.y || 0)); if (m > .12) { const a = Math.atan2(D.y, D.x);
+        if (veh) { const df = Math.atan2(Math.sin(a - u.face), Math.cos(a - u.face)), back = Math.abs(df) > 2.35 && v < 3; want = back ? -m * vm * .35 : m * vm * Math.max(trk ? .1 : .3, Math.cos(df)); u.face = turn(u.face, back ? a + Math.PI : a, (trk ? .95 : Math.min(1, .25 + Math.abs(v) / 5) * .95) * dt); ang = u.face; }
+        else { u.face = turn(u.face, a, (d.kind === 'air' ? 1.8 : 9) * dt); want = m * vm; ang = d.kind === 'air' ? u.face : a; } } }
+    const acc = veh ? (Math.abs(want) < Math.abs(v) || want * v < 0 ? 9 : 3.4) : 12; v += clamp(want - v, -acc * dt, acc * dt);
+    if (veh && v) { const s = Math.sign(v), sl = (M.hc[M.idx(clamp(u.x + Math.cos(ang) * 12 * s, 1, W - 1), clamp(u.y + Math.sin(ang) * 12 * s, 1, H - 1))] - M.hc[k0]) / 12; if (sl > .1) v = s * Math.min(Math.abs(v), vm * Math.max(.4, 1 - (sl - .1) * 2.4)); }
+    const nx = u.x + Math.cos(ang) * v * dt, ny = u.y + Math.sin(ang) * v * dt, was = Math.abs(v), x0 = u.x, y0 = u.y;
+    if (was > .02) { const stuck = solid(S, u, u.x, u.y);
+      if (stuck || !solid(S, u, nx, ny)) { u.x = clamp(nx, 10, W - 10); u.y = clamp(ny, 10, H - 10); } else if (!solid(S, u, nx, u.y)) { u.x = nx; v *= .92; } else if (!solid(S, u, u.x, ny)) { u.y = ny; v *= .92; } else { v = 0; if (was > 3.5) S.ev.push({ k: 'bump', u, v: was }); } }
+    u.vel = v; const step = Math.hypot(u.x - x0, u.y - y0), mv = Math.abs(v) > .25, on = tc === 4 || tc === 5;
+    if (d.kind === 'veh' && d.fuel && step) { u.fuel -= step * (on ? 1 : 1.4); if (u.fuel <= 0) { u.fuel = 0; u.dry = true; S.ev.push({ k: 'nofuel', u }); } }
+    if (d.kind !== 'air' && step) { const ck = M.idx(u.x, u.y); if (ck !== u.ck) { u.ck = ck; cellEnter(S, u, ck); if (!u.alive) return; } }
+    if (D.aim !== undefined) u.aim = turn(u.aim, D.aim, (veh ? 1.5 : 9) * dt); else if (S.t - u.lastFire > 1.5) u.aim = turn(u.aim, u.face, 3 * dt);
+    u.mv = mv; u.still = mv ? 0 : u.still + dt;
+  }
+  G.takeWheel = function (S, u, on) { u.man = !!on; u.vel = 0; if (on) { leave(u); u.fire = null; u.path = null; u.ord = null; u.job = null; u.drv = { x: 0, y: 0 }; } else u.drv = null; };
   // Lavori dell'escavatore. Ritorna true se in questo passo ha mosso lui la pedina.
   function jobStep(S, u, dt) {
     const wk = u.job, M = S.map;
@@ -1798,8 +1887,9 @@ G.setSize(W, H);
     const A = S.acc, U = S.units;
     if ((A.vis += dt) >= .3) { vision(S, A.vis); A.vis = 0; }
     if ((A.tg += dt) >= .25) { A.tg = 0; targeting(S); }
-    for (let i = 0; i < U.length; i++) { const u = U[i]; if (!u.alive) continue; move(S, u, dt); fire(S, u, dt); if (!u.d.jet) morale(S, u, dt); }
+    for (let i = 0; i < U.length; i++) { const u = U[i]; if (!u.alive) continue; if (u.brn) { burnUnit(S, u, dt); if (!u.alive) continue; } move(S, u, dt); fire(S, u, dt); if (!u.d.jet) morale(S, u, dt); }
     separate(S); wounded(S, dt); medics(S, dt); if (S.cqs.length) closeCombat(S, dt);
+    if (S.secs.length) { for (const q of S.secs) if (!q.done && S.t >= q.t) { q.done = true; blast(S, q.x, q.y, G.SECB, 2, null); S.ev.push({ k: 'sec', u: q.u, x: q.x, y: q.y, i: q.i, n: q.n }); } if (S.secs.some(q => q.done)) S.secs = S.secs.filter(q => !q.done); }
     let any = false;
     if ((A.ad = (A.ad || 0) + dt) >= .2) { airDefense(S, A.ad); A.ad = 0; }
     for (let i = 0; i < S.shots.length; i++) {
@@ -1812,7 +1902,7 @@ G.setSize(W, H);
     for (const f of S.fx) f.t += dt; if (S.fx.length && S.fx.some(f => f.t > f.dur)) S.fx = S.fx.filter(f => f.t <= f.dur);
     for (const k of S.smokes) k.t += dt; if (S.smokes.length && S.smokes.some(k => k.t > k.dur)) S.smokes = S.smokes.filter(k => k.t <= k.dur);
     for (const f of S.fires) f.t += dt; if (S.fires.length && S.fires.some(f => f.t > f.dur)) S.fires = S.fires.filter(f => f.t <= f.dur);
-    if ((A.sec += dt) >= 1) { A.sec = 0; everySecond(S); }
+    if ((A.sec += dt) >= 1) { A.sec = 0; everySecond(S); const M = S.map; if (M.icov && (S.lv || 0) !== M.icLv && S.t - (M.icT || 0) > 20) { M.icov = null; M.icLv = S.lv || 0; M.icT = S.t; } }
     if ((A.sup = (A.sup || 0) + dt) >= 2) { A.sup = 0; supplyRun(S); }
     if ((A.inc += dt) >= 5) {
       A.inc = 0;
@@ -2140,7 +2230,8 @@ G.buildFromWorld = function (env) {
   const stamp = (x0, y0, x1, y1, rad, fn) => { const ex = x1 - x0, ey = y1 - y0, el = ex * ex + ey * ey || 1;
     const cx0 = Math.max(0, Math.floor((Math.min(x0, x1) - rad) / C)), cx1 = Math.min(gw - 1, Math.floor((Math.max(x0, x1) + rad) / C)), cy0 = Math.max(0, Math.floor((Math.min(y0, y1) - rad) / C)), cy1 = Math.min(gh - 1, Math.floor((Math.max(y0, y1) + rad) / C));
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) { const qx = (cx + 0.5) * C - x0, qy = (cy + 0.5) * C - y0, t = Math.max(0, Math.min(1, (qx * ex + qy * ey) / el)), dx = qx - ex * t, dy = qy - ey * t; if (dx * dx + dy * dy <= rad * rad) fn(cy * gw + cx); } };
-  for (const r of env.roads) { const P = r.pts.map(([x, z]) => M.toSim(x, z)); for (let i = 1; i < P.length; i++) stamp(P[i - 1].x, P[i - 1].y, P[i].x, P[i].y, Math.max(4, (r.w || 8) / 2), (k) => { terr[k] = terr[k] === 3 ? (r.bridge === false ? 3 : 5) : 4; oh[k] = 0; vd[k] = Math.min(vd[k], 40); }); }
+  M.dirt = new Uint8Array(n); const asf = new Uint8Array(n);   // strade bianche: dove passa anche l'asfalto, vince l'asfalto
+  for (const r of env.roads) { const P = r.pts.map(([x, z]) => M.toSim(x, z)); for (let i = 1; i < P.length; i++) stamp(P[i - 1].x, P[i - 1].y, P[i].x, P[i].y, Math.max(5.2, (r.w || 8) / 2), (k) => { if (!r.dirt) { asf[k] = 1; M.dirt[k] = 0; } else if (!asf[k]) M.dirt[k] = 1; terr[k] = terr[k] === 3 ? (r.bridge === false ? 3 : 5) : 4; oh[k] = 0; vd[k] = Math.min(vd[k], 40); }); }
   // edifici: la sagoma è un ostacolo alto quanto il palazzo; attorno, cortili e giardini (paese)
   let bi = 0;
   for (const b of env.blds) {

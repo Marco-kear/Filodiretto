@@ -336,7 +336,7 @@ class Veh {
     { // the vehicle comes apart: light vehicles can be torn to pieces, armour sheds plates, wheels and track
       let col = null; this.obj.traverse((m) => { if (!col && m.isMesh && m.material && m.material.color && !isTire(m.material)) col = m.material.color.clone(); });
       const armour = this.type === 'tank' || this.type === 'apc', full = !armour && !byMega && rnd() < 0.6, k = armour ? 'tank' : this.type === 'truck' ? 'truck' : 'car';
-      WORLD.breakVehicle({ p: this.pos.clone(), yaw: this.heading || 0, size: this.size || [2.2, 2, 5], color: col, from: this.pos.clone().add(new V3(rr(-1, 1), 0.3, rr(-1, 1))), power: armour ? 0.9 : 1.3, kind: k, full });
+      WORLD.breakVehicle({ p: this.pos.clone(), yaw: this.heading || 0, size: this.size || [2.2, 2, 5], color: this.tacU || this.tacRide ? new THREE.Color(0x34322b) : col, from: this.pos.clone().add(new V3(rr(-1, 1), 0.3, rr(-1, 1))), power: armour ? 0.9 : 1.3, kind: k, full });
       if (full) { this.obj.visible = false; this.torn = true; }
     }
     this.obj.traverse((m) => { if (m.isMesh && m.material !== MAT.tire && m.material !== MATV.tire) m.material = MAT.burnt; });
@@ -647,7 +647,7 @@ function mushroom(p, o) {
   for (const mm of [B.cap, B.stem]) mm.material.uniforms.uC.value.setRGB(...B.col);
   B.surge.material.uniforms.uC.value.setRGB(...(B.scol || [0.64, 0.58, 0.5])); BIG.push(B); return B;
 }
-function digCrater(p, R, dk, s) {
+function digCrater(p, R, dk = 0.3, s = R / 3.2) { if (S.noCrater) { if (!S.noCrater.done) { S.noCrater.done = true; WORLD.scorch(p, 6.5); } return; } // sotto una carcassa resta solo il terreno bruciato
   if (S.noDig === p) return; // a penetrating bomb leaves its own hole, not a bowl
   if (p.y - W.H(p.x, p.z) > 2.5 || (W.hasWater && W.H(p.x, p.z) < 0.2)) return;
   const c = MK.crater(p.x, p.z, R, R * dk * rr(0.85, 1.15), 1); if (!c) return;
@@ -1091,7 +1091,7 @@ function vehDamage(v, dmg, src) {
 function sparks(p, n = 6) { for (let i = 0; i < n; i++) { rdir(_v); ADD.spawn({ x: p.x, y: p.y, z: p.z, vx: _v.x * rr(4, 14), vy: Math.abs(_v.y) * rr(3, 10), vz: _v.z * rr(4, 14), life: rr(0.15, 0.4), s0: 0.12, s1: 0.03, c0: [9, 6, 2, 1], c1: [3, 1, 0.2, 0], tile: 3, grav: 9.8 }); } }
 function puff(p, col, s = 1) { for (let i = 0; i < 3; i++) SMK.spawn({ x: p.x, y: p.y, z: p.z, vx: rr(-1, 1), vy: rr(0.5, 2.5) * s, vz: rr(-1, 1), life: rr(1.2, 3), s0: 0.25 * s, s1: rr(1.2, 2.4) * s, c0: col, c1: [col[0], col[1], col[2], 0], tile: ri(0, 1), drag: 1.5, wind: 1 }); }
 const _bd = new V3(), _bo = new V3(), _bp = new V3();
-function muzzleWorld(out) { if (S.vm && !S.zoom) { const mz = S.vm.muzzles[0]; S.vm.g.updateMatrixWorld(true); return S.vm.g.localToWorld(out.copy(mz)); } camera.getWorldDirection(_A); return out.copy(camera.position).addScaledVector(_A, 1.5); }
+function muzzleWorld(out) { if (S.tpFire) { camera.getWorldDirection(_A); return out.copy(camera.position).addScaledVector(_A, 0.4); } if (S.vm && !S.zoom) { const mz = S.vm.muzzles[0]; S.vm.g.updateMatrixWorld(true); return S.vm.g.localToWorld(out.copy(mz)); } camera.getWorldDirection(_A); return out.copy(camera.position).addScaledVector(_A, 1.5); }
 function trace(o, d, v, t0, t1, step, extraTest) { // walk a ballistic path, return [t, hit]
   for (let t = t0; t < t1; t += step) {
     _bp.set(o.x + d.x * v * t, o.y + d.y * v * t - 4.905 * t * t, o.z + d.z * v * t);
@@ -1100,7 +1100,7 @@ function trace(o, d, v, t0, t1, step, extraTest) { // walk a ballistic path, ret
   return [t1, null];
 }
 function ballisticAim(out, v) { // fire-control computer: raise the barrel for the measured range
-  camera.getWorldDirection(out); let R = (S.zoom && S.rangeD) ? S.rangeD : S.focus || 500; const rp = LIFE_M.rangeAt(camera.position, out, R + 50); if (rp) R = rp;
+  camera.getWorldDirection(out); let R = S.tpFire ? S.tpR : (S.zoom && S.rangeD) ? S.rangeD : S.focus || 500; const rp = LIFE_M.rangeAt(camera.position, out, R + 50); if (rp) R = rp;
   for (const v of S.vehicles) if (v.alive && !v.hidden) { _A.copy(v.pos).sub(camera.position); const t = _A.dot(out); if (t > 5 && t < R && _A.addScaledVector(out, -t).length() < Math.max(2.5, t * 0.002)) R = t; }
   const a = 0.5 * Math.asin(Math.min(1, 9.81 * R / (v * v))), h = Math.hypot(out.x, out.z), el = Math.atan2(out.y, h) + a;
   out.set(out.x / h * Math.cos(el), Math.sin(el), out.z / h * Math.cos(el)); return out;
@@ -1263,7 +1263,7 @@ function sfxLaunch(big = false) {
   const s2 = nsrc(); chain(s2, filt('lowpass', 260), envG(t, 0.01, big ? 2 : 1.3, big ? 2.2 : 1.1), AU.master); s2.start(t); s2.stop(t + 4);
   const o = c.createOscillator(); o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.4); chain(o, envG(t, 0.005, 0.7, 0.45), AU.master); o.start(t); o.stop(t + 0.6);
 }
-function sfxBoom(dist, big, size = 1) {
+function sfxBoom(dist, big, size = 1) { if (!(dist >= 0) || !(size > 0)) { window.__nan2 = { dist, size, st: new Error().stack, cam: camera.position.toArray() }; return; }
   if (!AU.ctx) return; const c = AU.ctx, t = c.currentTime + Math.min(dist / 343, 8);
   const vol = big ? clamp(1.2 + size * 0.15, 1.2, 2.6) : clamp(700 * Math.sqrt(size) / (dist + 150), 0.1, 1.4), dec = big ? 4 + size * 0.5 : 2.4 * Math.sqrt(size);
   const s = nsrc(), lp = filt('lowpass', big ? 900 : 1400, 0.8); lp.frequency.setValueAtTime(big ? 900 : 1600 * clamp(500 / dist, 0.25, 1), t); lp.frequency.exponentialRampToValueAtTime(110, t + dec * 0.7);
@@ -1511,7 +1511,7 @@ function setMap(on) {
     if (S.zoom) setZoom(false);
     const T = strikeTarget() || new V3(S.camPos.x - Math.sin(S.yaw) * 700, 0, S.camPos.z - Math.cos(S.yaw) * 700);
     S.map = { x: T.x, z: T.z, h: clamp(Math.hypot(T.x - S.camPos.x, T.z - S.camPos.z) * 0.7, 350, 1600) }; clampMap();
-    toast('Vista dall’alto: trascina per scegliere il punto, + e − per l’altezza, FUOCO per lanciare', '');
+    if (!S.tac) toast('Vista dall’alto: trascina per scegliere il punto, + e − per l’altezza, FUOCO per lanciare', '');
   } else S.map = null;
   mapBtn.classList.toggle('on', !!S.map); mapUI.hidden = !S.map; scopeEl.hidden = !S.zoom; if (S.vm) S.vm.g.visible = !S.map && !S.zoom && (S.zf || 1) < 1.3; showZoom(); click(on ? 1000 : 750, 0.03, 0.15);
 }
@@ -1597,17 +1597,8 @@ function buildHorizon(M, H, group) {
   return mesh;
 }
 const _YUP = new V3(0, 1, 0);
-// standing timber. Within sight of the post the woods are made of trees — a few triangles each, drawn in batches by area so only those in view cost anything;
-// beyond that the ground shader carries the canopy. They throw no shadow maps and stop nothing: they are scenery.
-function forestGeo(conifer) {
-  const parts = [], shade = (g, lo, hi, y0, y1) => { const p = g.getAttribute('position'), c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { const t = clamp((p.getY(i) - y0) / (y1 - y0), 0, 1), v = lo + (hi - lo) * t; c[i * 3] = v; c[i * 3 + 1] = v; c[i * 3 + 2] = v; } g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g.index ? g.toNonIndexed() : g; };
-  const trunk = new THREE.CylinderGeometry(0.16, 0.28, conifer ? 2.4 : 4.6, 5, 1, true); trunk.translate(0, conifer ? 1.2 : 2.3, 0); { const p = trunk.getAttribute('position'), c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { c[i * 3] = 0.55; c[i * 3 + 1] = 0.4; c[i * 3 + 2] = 0.3; } trunk.setAttribute('color', new THREE.BufferAttribute(c, 3)); } parts.push(trunk.toNonIndexed());
-  if (conifer) { const a = new THREE.ConeGeometry(2.5, 6.4, 7, 1, true); a.translate(0, 4.6, 0); parts.push(shade(a, 0.45, 1.05, 1.4, 7.8)); const b = new THREE.ConeGeometry(1.7, 5.4, 7, 1, true); b.rotateY(0.45); b.translate(0, 8.4, 0); parts.push(shade(b, 0.6, 1.3, 5.7, 11.1)); }
-  else { const round = (g) => { const p = g.getAttribute('position'), n = g.getAttribute('normal'), v = new V3(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).normalize(); n.setXYZ(i, v.x, v.y, v.z); } return g; }; /* a crown is lit as a ball, not as twenty flat faces */
-    const a = round(new THREE.IcosahedronGeometry(3.1, 0)); a.scale(1, 0.82, 1); a.translate(0, 6.6, 0); parts.push(shade(a, 0.62, 1.25, 4.1, 9.1)); const b = round(new THREE.IcosahedronGeometry(1.9, 0)); b.scale(1, 0.8, 1); b.rotateY(1); b.translate(1.6, 5.2, 0.8); parts.push(shade(b, 0.62, 1.1, 3.7, 6.7)); }
-  for (const p of parts) p.deleteAttribute('uv');
-  return mergeGeometries(parts);
-}
+// standing timber. Within sight of the post the woods are made of trees, the same ones as in the fields, at their levels of detail;
+// beyond that the ground shader carries the canopy. They stop nothing: they are scenery. On the two highest qualities they throw shadows.
 function buildForest(M, cam, group, roadDist) {
   if (!(M.forest > 0) || !FOREST.at) return;
   let sd = 977; const rr = (a, b) => { sd = (sd * 16807) % 2147483647; return a + (b - a) * (sd / 2147483647); }; /* its own dice: the wood must not change what the rest of the map rolls */
@@ -1622,12 +1613,12 @@ function buildForest(M, cam, group, roadDist) {
     if (lvl !== 'bassa' && fa >= 0.6 && rr(0, 1) < 0.4) { const a = rr(0, 6.283), r = rr(3, 5.5), X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; pts.push([X, W.H(X, Z), Z, d + rr(0, R * 0.5) + 200, 1]); } } // sottobosco: alberi giovani tra i grandi
   if (!pts.length) return;
   const MX = tac ? Math.round(MAX * 3.8) : Math.round(MAX * 1.3); if (pts.length > MX) { pts.sort((a, b) => a[3] - b[3]); pts.length = MX; } /* when there are too many, the far ones go first */
-  const geo = forestGeo(conifer), mat = new THREE.MeshLambertMaterial({ vertexColors: true }), fc = FOREST.c.value, cells = new Map(), CS = 500;
-  for (const p of pts) { const k = Math.floor(p[0] / CS) * 4099 + Math.floor(p[2] / CS); let a = cells.get(k); if (!a) cells.set(k, (a = [])); a.push(p); }
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new V3(), v = new V3(), cc = new THREE.Color();
-  for (const L of cells.values()) { const im = new THREE.InstancedMesh(geo, mat, L.length);
-    L.forEach((p, i) => { const k = (conifer ? rr(1.15, 2.2) : rr(0.9, 1.8)) * (p[4] ? rr(0.38, 0.62) : 1); q.setFromAxisAngle(_YUP, rr(0, 6.283)); m4.compose(v.set(p[0], p[1] - 0.3, p[2]), q, s.set(k, k * rr(0.9, 1.3), k)); im.setMatrixAt(i, m4); const b = conifer ? rr(1.35, 2.0) : rr(1.7, 2.5); im.setColorAt(i, cc.setRGB(fc.r * b * rr(0.9, 1.25), fc.g * b, fc.b * b * rr(0.85, 1.1))); });
-    im.castShadow = false; im.receiveShadow = false; im.computeBoundingSphere(); group.add(im); }
+  // the wood is planted with the same trees as the fields, at their three levels of detail: tall forest trees, broadleaves at the edge, birches among them; firs up north and in the mountains
+  const list = [], sib = M.theme === 'siberia';
+  for (const p of pts) { const young = p[4] ? rr(0.38, 0.62) : 1, r = rr(0, 1), sp = conifer ? (sib && r < 0.22 ? 'birch' : 'fir') : r < 0.7 ? 'forest' : r < 0.88 ? 'broad' : 'birch';
+    const h = (conifer ? rr(13, 25) : rr(9, 17)) * rr(0.9, 1.25) * young * (sp === 'birch' ? 0.85 : 1), w = h * rr(0.88, 1.15) * (sp === 'fir' ? 1 : sp === 'birch' ? 1.1 : 1.05), b = rr(0.8, 1.08);
+    list.push({ x: p[0], y: p[1] - 0.3, z: p[2], ry: rr(0, 6.283), w, h, sp, c: [b * rr(0.92, 1.06), b, b * rr(0.86, 1.04)] }); }
+  WORLD.treeField(list, group);
 }
 function streetGlow(pts, group) { // street lights of a city at night: one draw call
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts.flat(), 3));
@@ -1636,8 +1627,8 @@ function streetGlow(pts, group) { // street lights of a city at night: one draw 
 }
 // usual wind of each map, m/s: still air in gorges and among tall buildings, a steady blow on open sea, steppe, ice and high ground
 const MAP_WIND = { gola: 1.2, valle: 1.8, metropoli: 2, fiume: 2.4, oasi: 2.5, periferia: 2.8, fronte: 3, notte: 3, base: 3.6, porto: 4.5, industria: 4.5, aeroporto: 5, fiordo: 4, montagna: 5.5, deserto: 5.5, altopiano: 6.5, arcipelago: 6.5, steppa: 7.5, ghiacciaio: 8.5, oceano: 9 };
-const SUNSET = (e) => Object.assign({}, e, { top: 0x2f4f8c, hor: 0xf2a064, sunCol: 0xffa862, cloud: Math.max(e.cloud, 0.42), cloudCol: 0xffc09a, cloudDark: 0x5c4a66, sunDir: [e.sunDir[0], 0.105, e.sunDir[2]], sunInt: e.sunInt * 0.8, sunColor: 0xffb478, hemiSky: 0x96a2c6, hemiGround: 0x8a6a50, hemiInt: e.hemiInt * 0.98, fog: 0xcf9a78, fogD: e.fogD * 1.25, exposure: e.exposure * 1.1 });
-const DAWN = (e) => Object.assign({}, e, { top: 0x4a6aa6, hor: 0xf4c2b0, sunCol: 0xffd0b0, cloud: Math.max(e.cloud, 0.38), cloudCol: 0xffd6cc, cloudDark: 0x6c6c88, sunDir: [-e.sunDir[0], 0.13, -e.sunDir[2]], sunInt: e.sunInt * 0.62, sunColor: 0xffc9a4, hemiSky: 0x9aa8cc, hemiGround: 0x80705e, hemiInt: e.hemiInt * 0.9, fog: 0xd9c4c0, fogD: e.fogD * 2.1 + 0.00006, exposure: e.exposure * 1.12 }); /* the sun comes up on the opposite side, through a pale mist */
+const SUNSET = (e) => Object.assign({}, e, { top: 0x2f4f8c, hor: 0xf2a064, sunCol: 0xffa862, cloud: Math.max(e.cloud, 0.42), cloudCol: 0xffc09a, cloudDark: 0x5c4a66, sunDir: [e.sunDir[0], 0.105, e.sunDir[2]], sunInt: e.sunInt * 0.8, sunColor: 0xffb478, hemiSky: 0x96a2c6, hemiGround: 0x8a6a50, hemiInt: e.hemiInt * 1.2, fog: 0xcf9a78, fogD: e.fogD * 1.25, exposure: e.exposure * 1.1 });
+const DAWN = (e) => Object.assign({}, e, { top: 0x4a6aa6, hor: 0xf4c2b0, sunCol: 0xffd0b0, cloud: Math.max(e.cloud, 0.38), cloudCol: 0xffd6cc, cloudDark: 0x6c6c88, sunDir: [-e.sunDir[0], 0.13, -e.sunDir[2]], sunInt: e.sunInt * 0.62, sunColor: 0xffc9a4, hemiSky: 0x9aa8cc, hemiGround: 0x80705e, hemiInt: e.hemiInt * 1.1, fog: 0xd9c4c0, fogD: e.fogD * 2.1 + 0.00006, exposure: e.exposure * 1.12 }); /* the sun comes up on the opposite side, through a pale mist */
 const NIGHT = (e) => Object.assign({}, e, { top: 0x071027, hor: 0x24334f, sunCol: 0xd6e0f8, cloud: Math.min(e.cloud, 0.32), cloudCol: 0x38435e, cloudDark: 0x10162a, stars: 1, sunDisk: 0.5, sunDir: [-e.sunDir[0] * 0.8, 0.52, e.sunDir[2] * 0.8], sunInt: 0.8, sunColor: 0xa4b8e6, hemiSky: 0x384c82, hemiGround: 0x231f1a, hemiInt: 0.66, fog: 0x1a2438, fogD: e.fogD * 0.9, hazeCol: 0x30323a, envInt: 0.38, exposure: 1.3 }); /* a clear night under a high moon: enough light to read the ground, dark enough for every lamp to count */
 // what a town switches on at dusk: the head of every street lamp glows and throws a pool of light on the road; a lamp that is knocked down goes out
 function nightLights(group, cam) {
@@ -1950,7 +1941,7 @@ const CINE = { want: (() => { try { return localStorage.getItem('filoguidato.cin
   cam: new V3(), look: new V3(), pUsed: new V3(), Sc: new V3(), from: new V3(), fromL: new V3(), vd: new V3(0, 0, -1), pp: new V3(), Lc: new V3(), Lw: new V3(), Lm: new V3(), Wc: new V3(), Pb: new V3(), I: new V3(), foc: 10, ap: 1, fov: 46, near: 0.3 };
 const cineEl = $('#cine'), cinePip = $('#cinep'), cineDat = $('#cined'); window.__CINE = CINE;
 function sight() { if (!CINE.on) { SIGHT.pos.copy(camera.position); camera.getWorldDirection(SIGHT.dir); } return SIGHT; } // where the weapon is looking: the camera itself, except while a film camera has taken its place
-const cineOK = (wp, fresh) => CINE.want && !CINE.on && S.mode === 'play' && (!S.battle || CINE.bfilm) && S.M && (S.M.weapon !== 'ballistic' || CINE.bal) && !(wp && wp.auto); /* no film for automatic weapons: it would cut every burst short */
+const cineOK = (wp, fresh) => CINE.want && !S.tpFire && !S.tac && !CINE.on && S.mode === 'play' && (!S.battle || CINE.bfilm) && S.M && (S.M.weapon !== 'ballistic' || CINE.bal) && !(wp && wp.auto); /* no film for automatic weapons: it would cut every burst short */
 function vmMuzzle(out) { if (S.vm) { const mz = S.vm.muzzles[0]; S.vm.g.updateMatrixWorld(true); return S.vm.g.localToWorld(out.copy(mz)); } return out.copy(SIGHT.pos).addScaledVector(SIGHT.dir, 1.2); }
 const shared = (o) => { o.traverse((m) => { m.userData.shared = true; }); return o; };
 // what the film shows of rounds the game never drew
@@ -2274,7 +2265,8 @@ function stageStrike(st) {
 }
 $('#cinex').addEventListener('click', () => cineEnd()); addEventListener('keydown', (e) => { if (CINE.on && (e.code === 'Escape' || e.code === 'Enter')) { e.preventDefault(); cineEnd(); } });
 
-function fire() {
+function fire() { if (S.tac && S.tac.scope && !S.tac.scope.arty) tacPlayerFire(); else fire0(); }
+function fire0() {
   if (S.tac && S.tac.scope && S.tac.scope.arty) { const e = tacArtyCheck(); if (e) { toast(e, 'bad', 1600); return; } }
   if (S.mode !== 'play' || S.paused || CINE.on) return; auInit();
   const M = S.M;
@@ -2861,7 +2853,7 @@ function update(dt) {
   const gdt = dt * S.ts; S.time += gdt;
   const M = S.M; if (S.mode === 'play') { updateDevils(gdt); updateWaves(gdt); updateSlides(gdt); }
   // keyboard aim
-  const kx = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0), ky = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0);
+  const dv = !!(S.tac && S.tac.scope && !S.tac.scope.arty), kx = (keys.ArrowRight || (keys.KeyD && !dv) ? 1 : 0) - (keys.ArrowLeft || (keys.KeyA && !dv) ? 1 : 0), ky = (keys.ArrowDown || (keys.KeyS && !dv) ? 1 : 0) - (keys.ArrowUp || (keys.KeyW && !dv) ? 1 : 0); // alla guida WASD muove il mezzo, le frecce mirano
   if (kx || ky) aim(kx * dt * 260, ky * dt * 260);
 
   // camera
@@ -2869,7 +2861,7 @@ function update(dt) {
   if (S.mode === 'menu') { S.menuT += dt; S.yaw = S.yaw0 + Math.sin(S.menuT * 0.06) * 0.35; S.pitch = (S.pitch0 || 0) + Math.sin(S.menuT * 0.045) * 0.04; }
   if (S.zoom) fovT = curScopeFov(); else if (S.mode === 'play') fovT = baseFov() / (S.zf || 1);
   let yaw = S.yaw, pitch = S.pitch;
-  camera.position.copy(S.camPos);
+  camera.position.copy(S.camPos); if (S.mode === 'play' && tacTP()) tacTpCam(dt);
   if (M && M.weapon === 'ballistic') {
     S.rig.rotation.y = S.yaw; S.rig.userData.pivot.rotation.x = S.pitch;
     const off = new V3(0, 1.8, 0); camera.position.copy(S.rig.position).add(off);
@@ -2898,13 +2890,15 @@ function update(dt) {
 
   if (S.vm && !CINE.vm) { const b = S.vm.g.userData.base; S.vm.g.position.lerp(b, Math.min(1, dt * 6)); }
   if (S.vm && S.vm.rocket) { const wp = WEAPONS[S.weapon]; S.vm.rocket.visible = !S.vmShot || S.time - S.vmShot > (wp && wp.rate ? wp.rate * 0.62 : 2); } /* the rocket leaves with the shot; the next one is in the tube a little before the weapon is ready again */
-  if (CINE.vm) CINE.vm.g.visible = CINE.t < CINE.lt + 1.6; else if (S.vm && S.mode === 'play') S.vm.g.visible = !CINE.on && !S.zoom && !S.map && (S.zf || 1) < 1.3;
+  if (CINE.vm) CINE.vm.g.visible = CINE.t < CINE.lt + 1.6; else if (S.vm && S.mode === 'play') S.vm.g.visible = !CINE.on && !S.zoom && !S.map && (S.zf || 1) < 1.3 && !tacTP();
   if (S.map) { if (S.mode !== 'play') setMap(false); else if (!S.tac || (S.tac.scope && S.tac.scope.arty)) drawMapUI(); }
 
   if (S.mode === 'play' && M) {
     const m = M.mission;
     if (S.battle) battleUpdate(gdt);
-    if (S.tac) tacUpdate(gdt);
+    if (S.tac) { tacUpdate(gdt); // al mirino e in terza persona l'arma si ricarica e la raffica continua finché si tiene premuto, come nelle missioni
+      if (S.reload > 0 && !S.missiles.some((x) => x.alive && x instanceof TowMissile)) S.reload = Math.max(0, S.reload - gdt);
+      if (S.trigger && S.reload <= 0 && TC && TC.scope && !TC.scope.arty && S.arsenal && WEAPONS[S.weapon] && WEAPONS[S.weapon].auto) fire(); }
     else if (m.ballistic) updateBallistic(dt);
     else {
       if (m.convoy) { S.spawnT -= gdt; if (S.spawnT <= 0 && S.spawned < m.total) { spawnConvoy(); S.spawnT = rr(...m.interval); } const mov = S.vehicles.filter((v) => v.alive && !v.fixed).length; if (S.spawned >= m.total && mov === 0 && S.kills < m.need && S.ammo > 0) { S.spawned = m.total - m.convoySize; S.spawnT = 3; } }
@@ -2915,7 +2909,7 @@ function update(dt) {
     checkEnd(gdt);
   }
   for (const v of S.vehicles) v.update(gdt);
-  S.vehicles = S.vehicles.filter((v) => !v.escaped && !(v.dead > 90));
+  S.vehicles = S.vehicles.filter((v) => !v.escaped && !(v.dead > (S.tac ? 900 : 90)));
   S.missiles = S.missiles.filter((ms) => ms.update(gdt)); if (CINE.on) cineTick(gdt);
   if (S.ballistic) S.ballistic.update(gdt);
   if (wlist && !wlist.hidden && S.mode !== 'play') wlist.hidden = true;
@@ -2932,7 +2926,7 @@ function update(dt) {
   if (WEATHER.lightning > 0) { hemi.intensity = M.env.hemiInt * (1 + WEATHER.lightning * 5); sky.material.uniforms.uSunCol && 0; } else if (M && hemi.intensity !== M.env.hemiInt && !S.lightDirty) hemi.intensity = M.env.hemiInt;
   for (let i = S.quakes.length - 1; i >= 0; i--) { const q = S.quakes[i]; q.t -= gdt; if (q.t <= 0) { S.shake = Math.max(S.shake, q.a); S.quakes.splice(i, 1); } }
   cineLate();
-  WORLD.update(gdt); updateLights(CINE.on ? Math.max(gdt, dt * 0.8) : gdt); updateBig(gdt); applyHaze(); /* in slow motion a flash still fades in a moment */
+  WORLD.update(gdt); updateLights(CINE.on ? Math.max(gdt, dt * 0.8) : gdt); fireGlowUpdate(dt); updateBig(gdt); applyHaze(); /* in slow motion a flash still fades in a moment */
   SHOCK.time.value = S.time;
   S.expo *= Math.exp(-dt * 1.4); if (M) renderer.toneMappingExposure = M.env.exposure * (CINE.on ? (CINE.st === 'impact' ? 1 - 0.78 * Math.exp(-CINE.ti * 2.6) : 1) : 1 + S.expo); ENG.ADDK.value = CINE.on && CINE.st === 'impact' ? 1 - 0.85 * Math.exp(-CINE.ti * 1.6) : 1; /* the fire itself too: its first instant would otherwise white out a long lens */ /* the film camera stops down for the flash instead of flaring white */
   cinema(dt);
@@ -2952,6 +2946,7 @@ function update(dt) {
   else if (CINE.on && (CINE.st === 'witness' || CINE.st === 'impact')) focusShadow(_v.copy(CINE.st === 'impact' ? CINE.I : (CINE.sub && CINE.sub.T) || CINE.I), clamp(CINE.R * 5, 60, 700));
   else if (S.map) focusShadow(_v.set(S.map.x, W.H(S.map.x, S.map.z), S.map.z), clamp(S.map.h * 0.9, 150, 1600));
   else if (S.zoom && S.rangeHit) focusShadow(S.rangeHit, clamp(S.rangeD * Math.tan(camera.fov * Math.PI / 180) * 1.5, 120, 700));
+  else if (S.tac && tacTP()) { _v.copy(camera.position).addScaledVector(_A, 80); _v.y = W.H(_v.x, _v.z); focusShadow(_v, Q.hi ? 200 : 150); } /* on foot or at the wheel: the sharp shadows are kept around you, so every soldier, wheel and leaf has its own */
   else { const d = 700; _v.copy(camera.position).addScaledVector(_A, d); _v.y = W.H(_v.x, _v.z); focusShadow(_v, 1100); }
   if (S.map) focusFar(S.map, dt); else { _v.copy(camera.position).addScaledVector(_A, 2200); focusFar(_v, dt); }
 
@@ -3630,7 +3625,7 @@ function tacBuildMap() {
   cx = clamp(cx, -size / 2 + Wf / 2 + 700, size / 2 - Wf / 2 - 700); cz = clamp(cz, -size / 2 + Hf / 2 + 700, size / 2 - Hf / 2 - 700);
   const X0 = cx - Wf / 2, Z0 = cz - Hf / 2, roads = [], trees = [];
   for (const p of S.info.paths || []) if (p.pts && p.pts.length > 1) roads.push({ pts: p.pts, w: 8 });
-  for (const s of S.info.streets || []) if (s.pts && s.pts.length > 1) roads.push({ pts: s.pts.map((q) => (Array.isArray(q) ? q : [q.x, q.z])), w: s.w || 8 });
+  for (const s of S.info.streets || []) if (s.pts && s.pts.length > 1) roads.push({ pts: s.pts.map((q) => (Array.isArray(q) ? q : [q.x, q.z])), w: s.w || 8, dirt: !!s.dirt });
   for (const p of WORLD.LISTS().PROPS) { if (!p.t || p.hp <= 0) continue; if (p.t.veg) trees.push([p.x, p.z, 'tree', p.box ? p.box.y1 - p.box.y0 : 11]); else if (p.t.name === 'bush') trees.push([p.x, p.z, 'bush', 2.4]); else if (p.t.name === 'hedge') { const c = Math.cos(p.ry) * 2.4, sn = -Math.sin(p.ry) * 2.4; trees.push([p.x + c, p.z + sn, 'bush', 2.4], [p.x - c, p.z - sn, 'bush', 2.4]); } }
   const blds = all.filter((b) => !b.parentB && b.st !== 'gone' && b.st !== 'sinking').map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, floors: b.floors, ref: b }));
   const M = TG.buildFromWorld({ W: Wf, H: Hf, X0, Z0, ground: (x, z) => W.H(x, z), water: (x, z) => !!W.hasWater && W.H(x, z) < 0.4, forest: S.M.forest > 0 && FOREST.at ? (x, z) => FOREST.at(x, z) : null, blds, roads, trees, rnd });
@@ -3718,13 +3713,13 @@ function tacSyncUnit(V, dt) {
   if (V.dep) { V.dep.visible = vis; return; }
   if (V.kind === 'veh' && V.veh) {
     const v = V.veh; if (!v.alive) return; const p = tW(u.x, u.y, _tp), h = tHead(u.face); let dh = Math.atan2(Math.sin(h - V.h), Math.cos(h - V.h)); V.h += dh * Math.min(1, dt * 6);
-    v.heading = V.h; v.placeAt(p.x, p.z); v.obj.visible = vis && !(TC.scope && TC.scope.u === u);
+    v.heading = V.h; v.placeAt(p.x, p.z); v.obj.visible = vis && !(TC.scope && TC.scope.u === u && S.zoom);
     const t = v.obj.userData.turret; if (t) { const a = tHead(u.aim) - V.h; t.rotation.y = Math.atan2(Math.sin(a), Math.cos(a));
       if (V.rec) { V.rec.t += dt; const p0 = t.userData.p0 || (t.userData.p0 = t.position.clone()), q = Math.exp(-V.rec.t * 8) * Math.min(1, V.rec.t * 50) * 0.42 * V.rec.k; t.position.set(p0.x - Math.sin(t.rotation.y) * q, p0.y, p0.z - Math.cos(t.rotation.y) * q); if (V.rec.t > 0.9) { t.position.copy(p0); V.rec = null; } } }
     else if (V.rec) V.rec = null;
     v.speed = u.mv ? (u.d.road || u.d.speed || 8) * 0.8 : 0; if (vis) v.trail(dt);
     const rd = v.obj.userData.radar; if (rd && u.still > 6 && !TC.pause) rd.rotation.y += dt * 1.6;
-    tacDamage(V, u, v, vis, dt); tacDust(V, u, v, vis, dt);
+    tacRock(V, v, dt); tacDamage(V, u, v, vis, dt); tacAblaze(V, u, v, vis, dt); tacDust(V, u, v, vis, dt); if (vis && !V.dep) { tacTracks(V, u, v, !!TG.TRACKED[u.type]); if (u.mv) tacCrush(V, v); } else V.tm = null;
   } else if (V.kind === 'inf') {
     const n = Math.max(0, Math.ceil(u.hp - 1e-3)), live = V.men.filter((P) => P.st !== 4);
     while (live.length > n) { const P = live.pop(); P.tacViewKill = true; LIFE_M.kill(P); } // i caduti restano a terra
@@ -3732,7 +3727,7 @@ function tacSyncUnit(V, dt) {
     const p = tW(u.x, u.y, _tp), yaw = tHead(u.face), hide = !vis || !!u.inb || !!u.ride || !!u.cq;
     if (u.ride && u.alive) { // la squadra viaggia sul suo mezzo: blindato da trasporto, camion o fuoristrada
       if (!V.truck) { V.truck = new Veh(TCARRIER[u.type] || 'truck', null, 0, 0, { x: p.x, z: p.z, ry: yaw }); V.truck.tacRide = u; tacDress(V.truck, u.d.fac); S.vehicles.push(V.truck); }
-      V.truck.heading = yaw; V.truck.placeAt(p.x, p.z); V.truck.obj.visible = vis; V.truck.speed = u.mv ? 12 : 0; if (vis) V.truck.trail(dt); tacDust(V, u, V.truck, vis, dt);
+      V.truck.heading = yaw; V.truck.placeAt(p.x, p.z); V.truck.obj.visible = vis; V.truck.speed = u.mv ? 12 : 0; if (vis) V.truck.trail(dt); tacRock(V, V.truck, dt); tacDust(V, u, V.truck, vis, dt); if (vis) { tacTracks(V, u, V.truck, false); if (u.mv) tacCrush(V, V.truck); } else V.tm = null;
     } else if (V.truck) { (TC.leaving || (TC.leaving = [])).push({ v: V.truck, t: 0, dir: u.side ? 1 : -1 }); V.truck = null; } // scesi gli uomini, il mezzo torna nelle retrovie
     const fx = Math.sin(yaw), fz = Math.cos(yaw), tr = u.tr, deep = tr && tr.lvl > 1, pose = u.mv ? 0 : deep ? 0 : (u.engaged || u.st >= 1 || tr) ? 6 : 0, fl = u.flk, nA = fl ? Math.ceil(live.length / 2) : live.length;
     live.forEach((P, k) => {
@@ -3853,19 +3848,105 @@ function tacWreck(V, e) {
   const fire = (dur, k = 1) => WORLD.ignite(p.x, p.y + v.d.hgt * 0.6, p.z, k, dur, null);
   const pops = (n, t0, t1, s0, s1) => { for (let i = 0; i < n; i++) QUEUE.push({ t: rr(t0, t1), fn: () => { if (!TC) return; const q = top.clone().add(new V3(rr(-1, 1), rr(0, 0.6), rr(-1.5, 1.5))); sparks(q, 14); ADD.spawn({ x: q.x, y: q.y, z: q.z, life: 0.12, s0: 2 * s1, s1: 5 * s1, c0: [9, 6, 3, 1], c1: [3, 1, 0.3, 0], tile: 3 });
     for (let j = 0; j < 5; j++) { rdir(_tpe); ADD.spawn({ x: q.x, y: q.y, z: q.z, vx: _tpe.x * rr(10, 40), vy: Math.abs(_tpe.y) * rr(15, 45), vz: _tpe.z * rr(10, 40), life: rr(0.8, 2.2), s0: 0.3, s1: 0.1, c0: [8, 5, 2, 1], c1: [2, 0.6, 0.1, 0], tile: 3 }); } if (d < 3000) sfxBoom(d, false, rr(s0, s1)); } }); };
-  const column = (dur) => { for (let i = 0; i < dur * 3; i++) QUEUE.push({ t: i / 3 + rr(0, 0.3), fn: () => { if (!TC) return; SMK.spawn({ x: p.x + rr(-0.8, 0.8), y: top.y, z: p.z + rr(-0.8, 0.8), vx: rr(-0.6, 0.6), vy: rr(3, 6), vz: rr(-0.6, 0.6), life: rr(9, 16), s0: 1.5, s1: rr(9, 16), c0: [0.045, 0.042, 0.04, 0.85], c1: [0.16, 0.155, 0.15, 0], tile: ri(0, 1), drag: 0.35, wind: 1.2 }); } }); };
+  const W0 = { u, v, p, top, t: 0, t0: 0, dur: rr(210, 340), k: v.type === 'tank' ? 1.15 : v.type === 'jeep' ? 0.75 : 1, acc: 0, how }; (TC.wrk || (TC.wrk = [])).push(W0); if (TC.wrk.length > 60) TC.wrk.shift(); // brucia e fuma per minuti: ci pensa tacWrecks
+  const column = () => {};
   if (how === 'ko') { v.alive = false; const km = TC.koMat || (TC.koMat = vehSkin(stdMat(0x3b3a33, 0.9), 0)); v.obj.traverse((m) => { if (m.isMesh && m.material && m.material.userData && m.material.userData.vsk >= 1 && m.material.userData.vsk !== 4) m.material = km; });
-    sparks(top, 20); if (d < 4000) sfxBoom(d, false, 0.7); v.obj.rotation.z = rr(-0.05, 0.05); column(rr(14, 26)); return; }
+    sparks(top, 20); if (d < 4000) sfxBoom(d, false, 0.7); v.obj.rotation.z = rr(-0.05, 0.05); W0.k *= 0.6; tacShed(v, 2, 0.7); return; }
   if (how === 'cook') { // prima la fiammata dai portelli, poi lo scoppio
     for (let i = 0; i < 26; i++) QUEUE.push({ t: i * 0.03, fn: () => { if (!TC) return; for (let j = 0; j < 3; j++) ADD.spawn({ x: top.x + rr(-0.4, 0.4), y: top.y, z: top.z + rr(-0.4, 0.4), vx: rr(-2, 2), vy: rr(18, 42), vz: rr(-2, 2), life: rr(0.3, 0.7), s0: 1.4, s1: 0.4, c0: [10, 6, 2, 1], c1: [3, 0.8, 0.1, 0], tile: 3 }); } });
-    QUEUE.push({ t: rr(0.5, 1.1), fn: () => { if (!TC) return; S.tacNoLife = true; v.destroy(false); exHE(top, 2.3, 'veh'); S.tacNoLife = false; if (v.tv) { v.tv.y = rr(13, 22); v.tvr = rr(-6, 6); } flashLight(top, 1400); if (d < 8000) sfxBoom(d, true, 1.8); fire(rr(70, 130), 1.5); column(rr(40, 70)); } });
+    QUEUE.push({ t: rr(0.5, 1.1), fn: () => { if (!TC) return; S.tacNoLife = true; S.noCrater = W0; v.destroy(false); tacShed(v, ri(5, 9), 1.5); exHE(top, 2.1, 'veh'); S.noCrater = null; S.tacNoLife = false; if (v.tv) { v.tv.y = rr(13, 22); v.tvr = rr(-6, 6); } flashLight(top, 1400); if (d < 8000) sfxBoom(d, true, 1.8); fire(rr(150, 240), 1.5); } }); W0.t0 = 0.9;
     pops(u.d.w[0] && u.d.w[0].ind ? 16 : 9, 1.5, 14, 0.5, 1.1); return; }
-  if (how === 'fuel') { S.tacNoLife = true; v.destroy(false); exHE(top, 2.6, 'veh'); S.tacNoLife = false; flashLight(top, 1800); if (d < 8000) sfxBoom(d, true, 1.6);
+  if (how === 'fuel') { S.tacNoLife = true; S.noCrater = W0; v.destroy(false); tacShed(v, ri(5, 9), 1.6); exHE(top, 2, 'veh'); S.noCrater = null; S.tacNoLife = false; flashLight(top, 900); if (d < 8000) sfxBoom(d, true, 1.6);
     for (let i = 0; i < 40; i++) { rdir(_tpe); const sp = rr(6, 22); ADD.spawn({ x: top.x, y: top.y + 1, z: top.z, vx: _tpe.x * sp, vy: Math.abs(_tpe.y) * sp + 6, vz: _tpe.z * sp, life: rr(0.9, 1.8), s0: rr(3, 6), s1: rr(9, 15), c0: [9, 4.5, 1.2, 1], c1: [1.5, 0.3, 0.05, 0], tile: 3 }); } // palla di fuoco
     for (let i = 0; i < 6; i++) { const a = rr(0, 6.283), r = rr(3, 11); WORLD.ignite(p.x + Math.cos(a) * r, W.H(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r) + 0.4, p.z + Math.sin(a) * r, rr(0.6, 1.1), rr(18, 30), null); } // carburante in fiamme a terra
-    fire(rr(60, 100), 1.6); column(rr(35, 55)); pops(10, 0.8, 12, 0.4, 0.9); return; }
-  v.destroy(false); if (d < 5000) sfxBoom(d, false, 1.2); fire(rr(80, 140), 1.2); column(rr(30, 50)); if (u.d.mag && rnd() < 0.5) pops(5, 5, 16, 0.5, 1);
+    fire(rr(150, 230), 1.6); pops(10, 0.8, 12, 0.4, 0.9); return; }
+  S.tacNoLife = true; S.noCrater = W0; v.destroy(false); tacShed(v, ri(3, 6), 1.1); exHE(top, 1.4, 'veh'); S.noCrater = null; S.tacNoLife = false; flashLight(top, 600); if (d < 5000) sfxBoom(d, false, 1.2); fire(rr(140, 230), 1.25); if (u.d.mag && rnd() < 0.5) pops(5, 5, 16, 0.5, 1);
 }
+// I pezzi che volano via: ruote, portelli, sportelli, parafanghi, blocco motore; dal modello spariscono altrettanti pezzi.
+function tacShed(v, n, pw = 1) {
+  const k = v.type === 'tank' || v.type === 'apc' ? 'tank' : v.type === 'truck' ? 'truck' : 'car', from = v.pos.clone().add(new V3(rr(-0.8, 0.8), 0.2, rr(-0.8, 0.8)));
+  WORLD.breakVehicle({ p: v.pos.clone(), yaw: v.heading || 0, size: v.size || [2.2, 2, 5], color: new THREE.Color(0x3a382f), from, power: pw, kind: k, shed: n });
+  const small = v._small || (v._small = (() => { const L = []; v.obj.traverse((m) => { if (!m.isMesh || !m.geometry) return; if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); const r = m.geometry.boundingSphere.radius * Math.max(m.scale.x, m.scale.y, m.scale.z); if (r > 0.12 && r < 0.95) L.push(m); }); return L; })());
+  for (let i = 0; i < n && small.length; i++) { const q = small.splice(Math.floor(rnd() * small.length), 1)[0]; q.visible = false; }
+}
+function tacBlack(v) { v.obj.traverse((m) => { if (m.isMesh && m.material !== MAT.tire && m.material !== MATV.tire) m.material = MAT.burnt; }); }
+// Esplosione secondaria: il serbatoio, le munizioni rimaste, le bombole. Una palla di fuoco che sale, altri pezzi che si staccano, il relitto nero.
+function tacSecondary(e) {
+  const w = (TC.wrk || []).find((q) => q.u === e.u), p = w ? w.p : tW(e.x, e.y), top = w ? w.top : p.clone().setY(p.y + 1.6), d = camera.position.distanceTo(p), last = e.i === e.n - 1, s = last ? rr(1.3, 1.9) : rr(0.8, 1.2);
+  TC.simFx = true; S.tacNoLife = true; S.noCrater = w || { done: true };
+  if (w) { const v = w.v; if (w.how === 'ko' && !w.blown) { w.blown = true; v.alive = true; v.tacOK = true; v.destroy(false); w.k /= 0.6; } else tacBlack(v); tacShed(v, ri(3, 6), 0.8 + 0.4 * s); const t = v.obj.userData.turret;
+    if (t && !v.tv && !w.toss && w.how !== 'cook' && rnd() < 0.4) { w.toss = true; v.tv = new V3(rr(-3, 3), rr(9, 16), rr(-3, 3)); v.tvr = rr(-5, 5); }
+    if (!v.torn) { v.obj.rotation.z += rr(-0.05, 0.05); v.obj.rotation.x += rr(-0.03, 0.03); } w.t = Math.min(w.t, 6); w.k = Math.min(1.7, w.k * 1.12); }
+  if (d < 9000) { exHE(top, s, 'veh'); flashLight(top, 420 * s);
+    for (let i = 0; i < 12 * s; i++) { rdir(_tpe); const sp = rr(3, 11) * s; ADD.spawn({ x: top.x + _tpe.x * 0.5, y: top.y + 0.3, z: top.z + _tpe.z * 0.5, vx: _tpe.x * sp, vy: Math.abs(_tpe.y) * sp + 7 * s, vz: _tpe.z * sp, life: rr(0.7, 1.5), s0: rr(1.2, 2.6) * s, s1: rr(4, 8) * s, c0: [8, 3.6, 0.9, 1], c1: [1.2, 0.25, 0.04, 0], tile: 2, drag: 1.4, grav: -3 }); }
+    for (let i = 0; i < 8; i++) SMK.spawn({ x: top.x + rr(-1, 1), y: top.y + 1, z: top.z + rr(-1, 1), vx: rr(-2, 2), vy: rr(6, 13) * s, vz: rr(-2, 2), life: rr(9, 16), s0: 2, s1: rr(9, 15) * s, c0: [0.045, 0.042, 0.04, 0.9], c1: [0.2, 0.19, 0.185, 0], tile: ri(0, 1), drag: 0.8, wind: 1 });
+    sfxBoom(d, s > 1.5, s); }
+  for (let i = 0; i < 2; i++) { const a = rr(0, 6.283), r = rr(2, 7), x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r; if (!(W.hasWater && W.H(x, z) < 0.3)) WORLD.ignite(x, W.H(x, z) + 0.3, z, rr(0.4, 0.8), rr(15, 35), null); }
+  S.tacNoLife = false; TC.simFx = false; S.noCrater = null;
+}
+// Le carcasse bruciano e fumano per minuti: colonna nera e fitta all'inizio, poi sempre più grigia e sottile. Da lontano meno sbuffi, più larghi.
+// fires light what is around them: the lamps the engine keeps for this go to the fires that weigh most on the picture
+const _fgl = []; let fgT = 0;
+function fireGlowUpdate(dt) {
+  if (!ENG.fireLights.length) return;
+  if ((fgT -= dt) <= 0) { fgT = 0.3; _fgl.length = 0; const cp = camera.position;
+    for (const f of WORLD.fireList()) { if (f.t >= f.dur || f.noFlame || f.s < 0.5) continue; const d2 = (f.x - cp.x) ** 2 + (f.y - cp.y) ** 2 + (f.z - cp.z) ** 2; if (d2 > 9e6) continue; _fgl.push([f.x, f.y + Math.min(3, f.s) * 0.9 + 0.4, f.z, Math.min(3, f.s), f.s * f.s / (d2 + 900)]); }
+    if (TC && TC.wrk) for (const w of TC.wrk) { if (w.t0 > 0 || w.t / w.dur > 0.55) continue; const d2 = cp.distanceToSquared(w.p); if (d2 > 9e6) continue; _fgl.push([w.p.x, w.top.y + 0.8, w.p.z, 2.2 * w.k, 5 * w.k * w.k / (d2 + 900)]); }
+    _fgl.sort((a, b) => b[4] - a[4]); _fgl.length = Math.min(_fgl.length, ENG.fireLights.length); }
+  ENG.fireGlow(_fgl, dt, S.time);
+}
+function tacWrecks(dt) {
+  const L = TC.wrk; if (!L || !L.length) return; if (TC.pause) return; dt *= TC.speed || 1; const load = clamp(16 / L.length, 0.35, 1), room = SMK.free();
+  for (let i = L.length - 1; i >= 0; i--) { const w = L[i]; w.t += dt; if (w.t0 > 0) { w.t0 -= dt; continue; } if (w.t > w.dur) { L.splice(i, 1); continue; }
+    const d = camera.position.distanceTo(w.p); if (d > 11000 || room < 900) continue; const x = w.t / w.dur, far = d > 2600 ? 1.7 : d > 1200 ? 1.25 : 1; w.acc += dt * (d < 1200 ? 2.3 : d < 2600 ? 1.6 : 0.9) * load * (1 - 0.55 * x);
+    while (w.acc >= 1) { w.acc -= 1; const g = 0.045 + 0.3 * x * x, k = w.k * (1 - 0.45 * x) * far; SMK.spawn({ x: w.p.x + rr(-0.9, 0.9), y: w.top.y, z: w.p.z + rr(-0.9, 0.9), vx: rr(-0.6, 0.6), vy: rr(3, 6) * (1 - 0.4 * x), vz: rr(-0.6, 0.6), life: rr(10, 18), s0: 1.4 * k, s1: rr(7, 14) * k, c0: [g, g * 0.96, g * 0.93, 0.8 - 0.4 * x], c1: [g + 0.12, g + 0.115, g + 0.11, 0], tile: ri(0, 1), drag: 0.35, wind: 1.2 });
+      if (x < 0.55 && d < 1500 && rnd() < 0.8) for (let j = 0; j < 2; j++) ADD.spawn({ x: w.p.x + rr(-1.1, 1.1), y: w.top.y - 0.5, z: w.p.z + rr(-1.4, 1.4), vx: rr(-0.4, 0.4), vy: rr(1.5, 4), vz: rr(-0.4, 0.4), life: rr(0.35, 0.8), s0: rr(1, 1.9) * w.k, s1: 0.4, c0: [6, 2.7, 0.7, 0.9], c1: [1.4, 0.3, 0.05, 0], tile: 2 }); } }
+}
+// Un mezzo in fiamme ma ancora vivo: il fuoco cresce dal vano motore finché l'equipaggio lo spegne o tutto salta in aria.
+function tacAblaze(V, u, v, vis, dt) {
+  const b = u.brn; if (!b || !vis || TC.pause) return; if ((V.bnT = (V.bnT || 0) - dt) > 0) return; const d = camera.position.distanceTo(v.pos); if (d > 6000) { V.bnT = 0.4; return; } V.bnT = d < 1500 ? 0.05 : 0.14;
+  const k = 0.55 + 0.75 * Math.min(1, b.t / b.dur), hd = v.heading || 0, L = v.d.len * 0.3, x = v.pos.x - Math.sin(hd) * L, z = v.pos.z - Math.cos(hd) * L, y = v.pos.y + v.d.hgt * 0.72;
+  for (let i = 0; i < 2; i++) ADD.spawn({ x: x + rr(-0.9, 0.9) * k, y, z: z + rr(-0.9, 0.9) * k, vx: rr(-0.6, 0.6), vy: rr(2, 5) * k, vz: rr(-0.6, 0.6), life: rr(0.3, 0.7), s0: rr(0.9, 1.7) * k, s1: 0.35, c0: [7.5, 3.4, 0.9, 1], c1: [1.6, 0.35, 0.05, 0], tile: 2 });
+  if (rnd() < 0.7) SMK.spawn({ x, y: y + 0.6, z, vx: rr(-0.5, 0.5), vy: rr(3, 6), vz: rr(-0.5, 0.5), life: rr(5, 9), s0: 0.9 * k, s1: rr(5, 9) * k, c0: [0.05, 0.046, 0.043, 0.85], c1: [0.18, 0.17, 0.165, 0], tile: ri(0, 1), drag: 0.5, wind: 1.1 });
+  if (d < 400 && rnd() < 0.05) sfxPop(d);
+}
+// L'onda d'urto di uno scoppio vicino fa sobbalzare i mezzi.
+function tacShock(p, r) { for (const V of TC.views.values()) { const v = V.veh || V.truck; if (!v) continue; const dx = v.pos.x - p.x, dz = v.pos.z - p.z, d = Math.hypot(dx, dz); if (d > r * 1.5 + 4 || d < 0.1) continue; const k = clamp((r / 60) * (1.3 - d / (r * 1.5 + 4)), 0, 1) * (v.type === 'tank' ? 0.5 : 1), h = v.heading || 0; V.rk = { t: 0, x: -(dx * Math.sin(h) + dz * Math.cos(h)) / d * 0.13 * k, z: (dx * Math.cos(h) - dz * Math.sin(h)) / d * -0.17 * k }; } }
+function tacRock(V, v, dt) { const r = V.rk; if (!r) return; r.t += dt; const q = Math.exp(-r.t * 3.2) * Math.cos(r.t * 11); v.obj.rotation.x += r.x * q; v.obj.rotation.z += r.z * q; if (r.t > 1.6) V.rk = null; }
+
+// ---------- le impronte: cingoli e pneumatici restano nel terreno ----------
+const TMK_CAP = () => (Q.ultra ? 100000 : Q.hi ? 70000 : Q.level === 'media' ? 45000 : 14000); // quando sono piene, le impronte più vecchie spariscono
+function tacTrkTex() { // a sinistra i cingoli (barre trasversali e guida al centro), a destra il battistrada a spina di pesce: ogni metà è larga quanto il mezzo, con le due impronte ai lati
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d'); g.clearRect(0, 0, 256, 128);
+  const band = (x0, w, fn) => { g.save(); g.beginPath(); g.rect(x0, 0, w, 128); g.clip(); g.translate(x0, 0); const gr = g.createLinearGradient(0, 0, w, 0); for (const [t, a] of [[0, 0], [0.12, 0.2], [0.24, 0.6], [0.76, 0.6], [0.88, 0.2], [1, 0]]) gr.addColorStop(t, `rgba(150,150,150,${a})`); g.fillStyle = gr; g.fillRect(0, 0, w, 128); fn(w); g.restore(); };
+  for (const x0 of [2, 102]) band(x0, 24, (w) => { for (let y = 0; y < 128; y += 16) { g.fillStyle = 'rgba(78,78,78,.62)'; g.fillRect(4, y + 1, w - 8, 6); g.fillStyle = 'rgba(215,215,215,.34)'; g.fillRect(4, y + 8, w - 8, 3); } g.fillStyle = 'rgba(95,95,95,.5)'; g.fillRect(w / 2 - 2, 0, 4, 128); });
+  for (const x0 of [131, 233]) band(x0, 20, (w) => { g.strokeStyle = 'rgba(80,80,80,.6)'; g.lineWidth = 4; for (let y = -16; y < 144; y += 16) { g.beginPath(); g.moveTo(3, y + 9); g.lineTo(w / 2, y); g.lineTo(w - 3, y + 9); g.stroke(); } });
+  const t = new THREE.CanvasTexture(c); t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function tacTrkInit() {
+  const N = TMK_CAP(), g = new THREE.BufferGeometry(), at = (n, s0) => { const a = new THREE.BufferAttribute(new Float32Array(N * 4 * s0), s0); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); return a; };
+  const P = at('position', 3), U = at('uv', 2), C = at('color', 4), nr = new Float32Array(N * 12); for (let i = 1; i < nr.length; i += 3) nr[i] = 1; g.setAttribute('normal', new THREE.BufferAttribute(nr, 3));
+  const I = new Uint32Array(N * 6); for (let i = 0; i < N; i++) { const b = i * 4; I.set([b, b + 1, b + 2, b + 1, b + 3, b + 2], i * 6); } g.setIndex(new THREE.BufferAttribute(I, 1)); g.setDrawRange(0, 0);
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tacTrkTex(), vertexColors: true, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, side: THREE.DoubleSide })); m.frustumCulled = false; m.receiveShadow = true; m.renderOrder = 1; m.userData = {}; W.group.add(m);
+  return (TC.tmk = { m, g, P, U, C, N, n: 0, max: 0 });
+}
+function tacTracks(V, u, v, trk) { // un tratto d'impronta ogni tre metri e mezzo di marcia (più corto in curva): una striscia larga quanto il mezzo, con le due impronte ai lati
+  const x = v.pos.x, z = v.pos.z, m = V.tm; if (!m || Math.hypot(x - m.x, z - m.z) > 30) { V.tm = { x, z, e: null, d: 0, a: 0 }; return; }
+  const dx = x - m.x, dz = z - m.z, L = Math.hypot(dx, dz), h = v.heading || 0; if (L < 3.4 && !(L > 1.2 && Math.abs(Math.atan2(Math.sin(h - (m.h ?? h)), Math.cos(h - (m.h ?? h)))) > 0.14)) return;
+  const M = TC.M, sx = x - M.X0, sy = z - M.Z0; if (sx < 1 || sy < 1 || sx > TG.W - 1 || sy > TG.H - 1) return; const k = M.idx(sx, sy), tc = M.terr[k], road = tc === 4 || tc === 5, dirt = road && M.dirt && M.dirt[k];
+  let a = !road ? 0.9 : dirt ? 0.6 : 0; if (W.hasWater && W.H(x, z) < 0.3) a = 0; // sull'asfalto non resta niente
+  const rx = Math.cos(h), rz = -Math.sin(h), hw = v.d.wid * (trk ? 0.5 : 0.47), d = m.d + L, e = [], up = road ? 0.17 : 0.07;
+  for (const s0 of [-1, 1]) { const X = x + rx * hw * s0, Z = z + rz * hw * s0; e.push(X, W.H(X, Z) + up, Z); }
+  if (m.e && (a > 0 || m.a > 0)) { const T = TC.tmk || tacTrkInit(), so = soilAt(v.pos).d0, f = 0.8, r = so[0] * f, g = so[1] * f, b = so[2] * f, u0 = trk ? 0.004 : 0.504, u1 = trk ? 0.496 : 0.996, v0 = (m.d % 64) / 1.2, v1 = v0 + L / 1.2, i = T.n;
+    T.P.array.set([m.e[0], m.e[1], m.e[2], m.e[3], m.e[4], m.e[5], e[0], e[1], e[2], e[3], e[4], e[5]], i * 12); T.U.array.set([u0, v0, u1, v0, u0, v1, u1, v1], i * 8); T.C.array.set([r, g, b, m.a, r, g, b, m.a, r, g, b, a, r, g, b, a], i * 16);
+    T.P.addUpdateRange(i * 12, 12); T.U.addUpdateRange(i * 8, 8); T.C.addUpdateRange(i * 16, 16); T.n = (i + 1) % T.N; T.max = Math.max(T.max, i + 1); T.dirty = true; }
+  V.tm = { x, z, e, d, a, h };
+}
+function tacTracksFlush() { const T = TC.tmk; if (!T || !T.dirty) return; T.dirty = false; for (const a of [T.P, T.U, T.C]) { if (a.updateRanges.length > 400) a.clearUpdateRanges(); a.needsUpdate = true; } T.g.setDrawRange(0, T.max * 6); }
+// Quel che un mezzo travolge passando nei campi: steccati, siepi, cespugli, muretti, lampioni.
+const TCRUSH = new Set(['fence', 'hedge', 'bush', 'wall', 'haystack', 'streetlight', 'barrels', 'cart', 'stall', 'bin', 'dumpster', 'power_pole', 'barrier', 'tree_pot']);
+function tacCrush(V, v) { if ((V.crN = (V.crN || 0) + 1) % 2 || camera.position.distanceTo(v.pos) > 900) return; const h = v.heading || 0, fx = Math.sin(h), fz = Math.cos(h), L = v.d.len * 0.5 * (V.u.vel < 0 ? -1 : 1), w = v.d.wid * 0.42;
+  for (const s0 of [-1, 0, 1]) { const x = v.pos.x + fx * L + fz * w * s0, z = v.pos.z + fz * L - fx * w * s0, y = W.H(x, z) + 0.7, b = WORLD.hitWorld(x, y, z); if (b && b.k === 'p' && b.ref && b.ref.t && TCRUSH.has(b.ref.t.name) && (v.type === 'tank' || b.ref.t.name !== 'wall')) { TC.simFx = true; WORLD.bulletHit(x, y, z, 1e5); TC.simFx = false; if (b.ref.hp <= 0) { b.ref.box.dead = true; const k = TC.M.idx(clamp(x - TC.M.X0, 0, TG.W - 1), clamp(z - TC.M.Z0, 0, TG.H - 1)); if (TC.M.vd && TC.M.terr[k] === 0) TC.M.vd[k] = Math.max(0, TC.M.vd[k] - 45); } } } }
 // La polvere: la nuvola alta che un mezzo alza correndo fuori strada su terreno asciutto. Si vede anche quando il mezzo no.
 function tacDust(V, u, v, vis, dt) {
   if (!u.mv || TC.dustK < 0.3 || TC.pause || u.d.kind !== 'veh' && !u.ride) return; if (!vis && TC.S.t - (u.dustT || -99) > 4) return;
@@ -3967,7 +4048,7 @@ function tacWallFx(q, B, wk, dir, d) { // il colpo sulla facciata: fori, vetri, 
   } else { const n = wk === 'auto' ? 3 : 2; for (let i = 0; i < n; i++) { const h = _tfe.set(q.x + (Math.abs(dir.x) > Math.abs(dir.z) ? 0 : rr(-1.6, 1.6)), q.y + rr(-1, 1), q.z + (Math.abs(dir.x) > Math.abs(dir.z) ? rr(-1.6, 1.6) : 0)); wallHit(h.clone(), B, { dmg: wk === 'auto' ? 60 : 18 }, dir); }
     puff(q, [0.72, 0.68, 0.6, 0.7], wk === 'auto' ? 1.5 : 0.8); if (wk === 'auto') { ADD.spawn({ x: q.x, y: q.y, z: q.z, life: 0.06, s0: 0.5, s1: 1.6, c0: [6, 4, 2, 1], c1: [2, 0.7, 0.2, 0], tile: 3 }); sparks(q, 5); if (d < 1500) WORLD.spawnDebris(q.clone().addScaledVector(dir, -0.3), new V3(0.12, 0.08, 0.12), new V3(-dir.x * rr(2, 6), rr(1, 4), -dir.z * rr(2, 6)), new V3(rr(-9, 9), rr(-9, 9), rr(-9, 9)), new THREE.Color(col)); } }
 }
-function tacFacadePoint(B, from, out) { const dx = from.x - B.x, dz = from.z - B.z; if (Math.abs(dx) / B.w > Math.abs(dz) / B.d) out.set(B.x + Math.sign(dx) * (B.w / 2 + 0.06), 0, B.z + rr(-0.4, 0.4) * B.d); else out.set(B.x + rr(-0.4, 0.4) * B.w, 0, B.z + Math.sign(dz) * (B.d / 2 + 0.06)); out.y = B.y + rr(1.1, Math.max(1.6, B.h - 0.7)); return out; }
+function tacFacadePoint(B, from, out) { const dx = from.x - B.x, dz = from.z - B.z; if (Math.abs(dx) / B.w > Math.abs(dz) / B.d) out.set(B.x + Math.sign(dx) * (B.w / 2 + 0.06), 0, B.z + rr(-0.4, 0.4) * B.d); else out.set(B.x + rr(-0.4, 0.4) * B.w, 0, B.z + Math.sign(dz) * (B.d / 2 + 0.06)); out.y = (B.y ?? W.H(B.x, B.z)) + rr(1.1, Math.max(1.6, (B.h || 4) - 0.7)); return out; }
 // Colpo a segno: su un mezzo passa (scoppio, getto di schegge dall'altra parte, fumo nero), ammacca (scintille, pezzi che volano) o rimbalza (scia che schizza via);
 // su chi sta in un edificio colpisce la facciata al piano giusto; su chi sta in trincea alza la terra del parapetto.
 function tacHitFx(f, p, d) {
@@ -4018,7 +4099,9 @@ function tacFx() {
           if (f.sx !== undefined && B && B.w) { const from = tW(f.sx, f.sy, _tfa); from.y += 2; const q = tacFacadePoint(B, from, _tfc), dir = _tfb.set(q.x - from.x, 0, q.z - from.z).normalize(); p.copy(q); wallHit(q.clone(), B, { dmg: 90 }, dir); } // tiro teso: il colpo entra dalla facciata che guarda chi spara
           else p.y = y + 0.6; roof = true; break; } } // sopra c'è un tetto: il colpo che cade dall'alto scoppia lì
       const wet = W.hasWater && W.H(p.x, p.z) < 0.3 && !roof; if (wet) p.y = 0.3;
+      if (!(p.x === p.x && p.y === p.y && p.z === p.z && s === s)) { window.__nan = { f: Object.assign({}, f), roof, p: p.toArray(), s }; S.tacNoLife = false; TC.simFx = false; continue; }
       exHE(p, s, roof ? 'bld' : wet ? 'water' : 'ground'); if (roof && d < 2500) for (let i = 0; i < Math.min(14, 4 + 5 * s); i++) { rdir(_v); WORLD.spawnDebris(new V3(p.x + _v.x, p.y + 0.4, p.z + _v.z), new V3(rr(0.2, 0.6), rr(0.1, 0.3), rr(0.2, 0.6)), new V3(_v.x * rr(4, 14), rr(4, 12), _v.z * rr(4, 14)), new V3(rr(-8, 8), rr(-8, 8), rr(-8, 8)), new THREE.Color(pick([0x9a4a36, 0x8a8478, 0xb0a898, 0x6a4a3a])), { trail: rnd() < 0.3 }); } // tegole e calcinacci
+      if (f.r >= 14) tacShock(p, f.r);
       if (f.r >= 36) WORLD.blast(p, f.r * 0.32, { power: f.r / 42 }); else if (f.r >= 18) WORLD.blast(p, 3 + f.r * 0.12, { power: 0.6 }); else if (f.r >= 7 && f.wk !== 'mine') WORLD.blast(p, 2.2, { power: 0.35 });
       S.tacNoLife = false; TC.simFx = false; if (d < 6000) sfxBoom(d, f.r >= 55, Math.min(2, f.r / 30));
     } else if (f.k === 'hit') tacHitFx(f, p, d);
@@ -4063,6 +4146,10 @@ function tacEvents() {
       case 'fixed': if (e.u.side === me) tacFeed(`${nm(e.u)}: ${e.c === 'imm' ? 'di nuovo in marcia' : e.c === 'opt' ? 'ottiche riparate' : 'arma riparata'}${e.self ? ' (riparato dall’equipaggio)' : ''}`, 'good', 3); break;
       case 'retreat': if (e.u.side === me) tacFeed(`${nm(e.u)} ${e.why === 'fuel' ? 'è quasi a secco: va a fare il pieno' : e.hide ? 'è malconcio e nessun rifornimento è a portata: si nasconde' : 'è malconcio: va a farsi riparare dai rifornimenti'}`, 'info', 4); break;
       case 'retdone': if (e.u.side === me && tacRate('rd', 4)) tacFeed(`${nm(e.u)}: pronto, attende ordini`, 'good', 3); break;
+      case 'ignite': if (e.u.side === me) tacFeed(`${nm(e.u)} ha preso fuoco: l’equipaggio prova a spegnerlo`, 'bad', 4); else if (e.u.spotted && tacRate('ig', 5)) tacFeed(`Mezzo nemico in fiamme: ${e.u.d.name}`, 'good', 3); break;
+      case 'fireout': if (e.u.side === me) tacFeed(`${nm(e.u)}: incendio domato`, 'good', 3); break;
+      case 'sec': tacSecondary(e); break;
+      case 'bump': if (TC.scope && TC.scope.u === e.u) { S.shake = Math.max(S.shake, clamp(e.v / 18, 0.15, 0.6)); sfxPop(60); } break;
       case 'nofuel': if (e.u.side === me) tacFeed(`${nm(e.u)} è rimasto senza carburante: serve un camion dei rifornimenti`, 'bad', 5); break;
       case 'lowfuel': if (e.u.side === me) tacFeed(`${nm(e.u)}: serbatoio quasi vuoto e nessun rifornimento a portata`, 'bad', 4); break;
       case 'wiredone': if (e.u.side === me) tacFeed(`Filo spinato steso: ${e.n * 10} m`, 'good', 3); break;
@@ -4368,9 +4455,12 @@ function tacBar(force) {
   if (!TC) return; const S2 = TC.S, box = tq('#tbar'), arr = [...TC.sel].filter((u) => u.alive), n = arr.length;
   const ind = arr.some((u) => u.d.w[0] && u.d.w[0].ind), mort = arr.some((u) => u.type === 'mort'), hold = n > 0 && arr.every((u) => u.hold), gar = arr.some((u) => u.inb);
   const foot = arr.filter((u) => u.d.kind === 'inf' && !u.inb), digging = foot.some((u) => u.dig), one = n === 1 && TWEAP[arr[0].type];
-  const key = [S2.phase, n, TC.mode, TC.tap, ind, mort, hold, gar, foot.length, digging, TC.sheet, TC.strike, !!one, !!TC.scope, arr.filter((u) => u.cb).length, S2.autoSup[TC.me], arr.filter((u) => u.ride).length, arr.filter((u) => u.callT).length, (TC.draw || []).length, S2.trenches.length, TC.drawKind, arr.filter((u) => u.wire).length, foot.map((u) => (u.tr ? u.tr.lvl : 0)).join(''), S2.trenches.some((t) => t.col > 0)].join();
+  const key = [S2.phase, n, TC.mode, TC.tap, ind, mort, hold, gar, foot.length, digging, TC.sheet, TC.strike, !!one, TC.scope ? 'sc' + S.zoom + !!TC.scope.u.mnt + TC.scope.keys.length : '', arr.filter((u) => u.cb).length, S2.autoSup[TC.me], arr.filter((u) => u.ride).length, arr.filter((u) => u.callT).length, (TC.draw || []).length, S2.trenches.length, TC.drawKind, arr.filter((u) => u.wire).length, foot.map((u) => (u.tr ? u.tr.lvl : 0)).join(''), S2.trenches.some((t) => t.col > 0)].join();
   if (key === TC.barKey && !force) return; TC.barKey = key; box.textContent = '';
-  if (TC.scope) { box.append(tacMk('Torna al comando', 'go', tacScopeExit)); return; }
+  if (TC.scope) { const sc = TC.scope, u = sc.u; box.append(tacMk('Torna al comando', 'go', tacScopeExit)); if (sc.arty) return;
+    if (sc.keys.length) box.append(tacMk(S.zoom ? 'Terza persona' : 'Mirino', '', () => setZoom(!S.zoom)));
+    if (u.d.w[0] && u.d.w[0].ind && TWEAP[u.type]) box.append(tacMk('Tiro dall’alto', 'warn', () => { const k = TWEAP[u.type]; tacScopeExit(); tacArtyEnter(u, k); }));
+    if (u.mnt) box.append(tacMk('Scendi a piedi', 'warn', () => TG.orderDismount(S2, [u]))); return; }
   const sheetBtn = (l) => tacMk(TC.sheet ? 'Chiudi ' + l : l[0].toUpperCase() + l.slice(1), TC.sheet ? 'on' : '', () => { TC.sheet = !TC.sheet; if (!TC.sheet) { TC.place = null; TC.tap = 'order'; } tacSheet(); });
   if (S2.phase === 'deploy') {
     box.append(sheetBtn('pedine'), tacMk('Schieramento automatico', '', () => { new TG.AI(S2, TC.me).deploy(); tacFeed('Schierate le pedine: puoi spostarle sulla fascia azzurra', 'good'); tacSheet(); }));
@@ -4408,7 +4498,8 @@ function tacBar(force) {
       box.append(tacMk(foot.some((u) => u.wire) ? 'Stendono il filo…' : 'Filo spinato', foot.some((u) => u.wire) ? 'on' : '', () => { if (TG.orderWire(S2, foot)) tacFeed('La squadra stende 40 metri di filo spinato davanti a sé: 45 secondi da ferma', 'info', 4); })); }
     if (gar) box.append(tacMk('Esci', '', () => { for (const u of arr) if (u.inb) TG.order(S2, [u], 'move', u.x + (TC.me ? 40 : -40), u.y + 12); }));
     box.append(tacMk(hold ? 'Fuoco: no' : 'Fuoco: sì', hold ? 'warn' : '', () => { for (const u of arr) u.hold = !hold; }));
-    if (one) box.append(tacMk('Mirino', 'go', () => tacScopeEnter(arr[0])));
+    if (n === 1 && arr[0].d.speed > 0 && !arr[0].d.jet) box.append(tacMk('Terza persona', 'go', () => tacScopeEnter(arr[0], true)));
+    if (one && !arr[0].ride) box.append(tacMk('Mirino', 'go', () => tacScopeEnter(arr[0])));
     box.append(tacMk('✕', 'x', () => TC.sel.clear()));
   } else {
     box.append(sheetBtn('rinforzi'), tacMk('Aereo', TC.tap === 'strike' ? 'warn on' : 'warn', () => {
@@ -4433,9 +4524,9 @@ const _tpr = new V3();
 function tacIcons() {
   const lay = tq('#tlay'), S2 = TC.S, me = TC.me, Wd = innerWidth, Hd = innerHeight; let html = TC.iconCache || (TC.iconCache = new Map());
   const used = new Set(), mk = (id, cls) => { let el = html.get(id); if (!el) { el = document.createElement('div'); el.className = cls; lay.appendChild(el); html.set(id, el); } used.add(id); return el; };
-  const vis = !TC.scope || TC.scope.arty;
+  const vis = !TC.scope || TC.scope.arty || tacTP(), own = TC.scope && !TC.scope.arty ? TC.scope.u : null;
   for (const u of S2.units) {
-    u._sx = -1e4; if (!u.alive || u.d.jet || !vis) continue; const mine = u.side === me; let x = u.x, y = u.y, ghost = false;
+    u._sx = -1e4; if (!u.alive || u.d.jet || !vis || u === own) continue; const mine = u.side === me; let x = u.x, y = u.y, ghost = false;
     if (!mine && !u.spotted) { if (!u.ghost || S2.t - u.ghost.t > 40) continue; x = u.ghost.x; y = u.ghost.y; ghost = true; }
     tW(x, y, _tpr); _tpr.y += u.d.kind === 'air' ? 50 : u.d.kind === 'veh' ? 6 : 4; _tpr.project(camera); if (_tpr.z > 1) continue;
     const sx = (_tpr.x * 0.5 + 0.5) * Wd, sy = (-_tpr.y * 0.5 + 0.5) * Hd; if (sx < -40 || sy < -40 || sx > Wd + 40 || sy > Hd + 40) continue; u._sx = sx; u._sy = sy;
@@ -4522,7 +4613,7 @@ tq('#tzc').addEventListener('click', (e) => { const b = e.target.closest('button
   else if (z === 'spd') { tacSpeed(1); }
   else if (z === 'pause') { tacPause(); }
   else if (z === 'menu') { tq('#tquit').hidden = !tq('#tquit').hidden; } });
-tq('#tquit').addEventListener('click', (e) => { const b = e.target.closest('button[data-q]'); if (!b || !TC) return; tq('#tquit').hidden = true; if (b.dataset.q === 'leave') { tacClose(); goMenu(); } else if (b.dataset.q === 'help') { tacFeed('Tocca una tua pedina per sceglierla (due tocchi: tutte quelle dello stesso tipo), poi tocca dove mandarla. Fanteria su un edificio: lo occupa. Il Comando fermo dentro un cerchio lo conquista. Trascina per spostarti, due dita per lo zoom; al computer: rotella, tasto destro per ruotare, Maiusc+trascina per selezionare, Spazio per la pausa, + e − per la velocità. In pausa puoi dare tutti gli ordini.', 'info', 16); } });
+tq('#tquit').addEventListener('click', (e) => { const b = e.target.closest('button[data-q]'); if (!b || !TC) return; tq('#tquit').hidden = true; if (b.dataset.q === 'leave') { tacClose(); goMenu(); } else if (b.dataset.q === 'help') { tacFeed('Tocca una tua pedina per sceglierla (due tocchi: tutte quelle dello stesso tipo), poi tocca dove mandarla. Fanteria su un edificio: lo occupa. Il Comando fermo dentro un cerchio lo conquista. Trascina per spostarti, due dita per lo zoom; al computer: rotella, tasto destro per ruotare, Maiusc+trascina per selezionare, Spazio per la pausa, + e − per la velocità. In pausa puoi dare tutti gli ordini. Con una sola pedina scelta, «Terza persona» te la fa guidare: levetta o WASD per muoverti, trascina per guardare, FUOCO per sparare, OTTICA per il mirino.', 'info', 20); } });
 addEventListener('keydown', (e) => { if (!TC || S.mode !== 'play' || TC.scope || !S.map) return; const st = S.map.h * 0.03, c = Math.cos(S.yaw), s = Math.sin(S.yaw);
   if (e.code === 'KeyW' || e.code === 'ArrowUp') { S.map.x -= s * st; S.map.z -= c * st; } if (e.code === 'KeyS' || e.code === 'ArrowDown') { S.map.x += s * st; S.map.z += c * st; }
   if (e.code === 'KeyA' || e.code === 'ArrowLeft') { S.map.x -= c * st; S.map.z += s * st; } if (e.code === 'KeyD' || e.code === 'ArrowRight') { S.map.x += c * st; S.map.z -= s * st; }
@@ -4537,26 +4628,92 @@ const TPZ = ['<svg width="12" height="14" viewBox="0 0 12 14"><rect x="1" y="1" 
 function tacSpdUI() { const b = tq('#tzc [data-z="spd"]'), p = tq('#tzc [data-z="pause"]'); if (b) b.textContent = (TC.speed < 1 ? (TC.speed === 0.25 ? '¼' : '½') : TC.speed) + '×'; if (p) { p.innerHTML = TPZ[TC.pause ? 1 : 0]; p.classList.toggle('on', TC.pause); } tacHud(); }
 
 // ---------- al mirino: si entra in una pedina e si spara di persona ----------
-function tacScopeEnter(u) {
-  const keys = TWEAP[u.type]; if (!keys || !u.alive || u.ride) return; TC.sel.clear();
-  if (u.d.w[0] && u.d.w[0].ind) return tacArtyEnter(u, keys);
-  TC.scope = { u, map: Object.assign({}, S.map), yaw: S.yaw, keys }; setMap(false); mapUI.hidden = true;
-  const A = {}; keys.forEach((k, i) => { const w = u.d.w[i]; if (WEAPONS[k]) A[k] = !w ? 0 : w.ammo ? u.ammo[i] : 999; }); S.arsenal = A; S.weapon = keys.find((k) => A[k] > 0) || keys[0];
-  S.arc = { y: Math.PI, p0: -1.3, p1: 1.2 }; let best = null, bd = 4000; for (const e of TC.S.units) if (e.alive && e.side !== TC.me && e.spotted) { const d = Math.hypot(e.x - u.x, e.y - u.y); if (d < bd) { bd = d; best = e; } }
-  const a = best ? Math.atan2(best.y - u.y, best.x - u.x) : u.face; S.yaw = Math.atan2(-Math.cos(a), -Math.sin(a)); S.pitch = -0.03; tacScopeCam(0);
-  hudEl.hidden = false; renderWeapons(); setZoom(true); tq('#tsheet').hidden = true; tq('#tinfo').hidden = true; tq('#tzc').hidden = true; tq('#tquit').hidden = true; TC.barKey = ''; tacBar(true);
-  toast(`Al mirino: ${u.d.name}. Spara con FUOCO; «Torna al comando» per uscire`, 'good', 2600);
+function tacScopeEnter(u, tp = false) { // tp: in terza persona, alla guida; altrimenti subito al mirino. Il tasto OTTICA passa dall'una all'altro
+  if (!u || !u.alive || u.d.jet || u.d.depot) return; const keys = TWEAP[u.type], ind = u.d.w[0] && u.d.w[0].ind;
+  if (!tp && (!keys || u.ride)) return; TC.sel.clear(); if (!tp && ind) return tacArtyEnter(u, keys);
+  TC.scope = { u, map: Object.assign({}, S.map), yaw: S.yaw, keys: [], spd: TC.speed, J: { x: 0, y: 0 }, near: [], D: 12 }; if (TC.speed > 1) { TC.speed = 1; tacSpdUI(); } u.man = true; setMap(false); mapUI.hidden = true; document.body.classList.add('tacsc');
+  if (tp && u.inb) { const k = TC.M.near(u.x, u.y, 'inf'), c = TC.M.center(k); TG.takeWheel(TC.S, u, true); u.x = c.x; u.y = c.y; }
+  tacArm(); S.arc = { y: Math.PI, p0: -1.3, p1: 1.2 }; let best = null, bd = 4000; for (const e of TC.S.units) if (e.alive && e.side !== TC.me && e.spotted) { const d = Math.hypot(e.x - u.x, e.y - u.y); if (d < bd) { bd = d; best = e; } }
+  const a = best && (!tp || bd < 900) ? Math.atan2(best.y - u.y, best.x - u.x) : u.face; S.yaw = Math.atan2(-Math.cos(a), -Math.sin(a)); S.pitch = tp ? -0.12 : -0.03; tacScopeCam(0);
+  hudEl.hidden = false; renderWeapons(); S.zf = 1; setZoom(!tp && TC.scope.keys.length > 0); tq('#tsheet').hidden = true; tq('#tinfo').hidden = true; tq('#tzc').hidden = true; tq('#tquit').hidden = true; tq('#tjoy').hidden = false; TC.barKey = ''; tacBar(true);
+  toast(tp ? `Alla guida: ${u.d.name}. ${isTouch ? 'Levetta per muoverti, trascina per guardare' : 'WASD per muoverti, mouse o frecce per guardare'}${TC.scope.keys.length ? ', FUOCO per sparare' : ''}` : `Al mirino: ${u.d.name}. Spara con FUOCO; «Terza persona» per vederti da fuori`, 'good', 3200);
+}
+function tacArm() { // le armi che può usare adesso: niente sul camion, niente per i pezzi a tiro curvo (hanno il loro mirino dall'alto)
+  const sc = TC.scope, u = sc.u, ind = u.d.w[0] && u.d.w[0].ind; sc.rid = !!u.mnt; sc.keys = u.mnt || ind ? [] : (TWEAP[u.type] || []).slice(); sc.last = [];
+  const A = {}; sc.keys.forEach((k, i) => { const w = u.d.w[i]; if (WEAPONS[k]) A[k] = !w ? 0 : w.ammo ? u.ammo[i] : 999; sc.last[i] = A[k]; }); S.arsenal = sc.keys.length ? A : { mg: 0 }; S.weapon = sc.keys.find((k) => A[k] > 0) || sc.keys[0] || 'mg'; S.reload = 0;
+  document.body.classList.toggle('noarm', !sc.keys.length); if (S.zoom && !sc.keys.length) setZoom(false); renderWeapons();
+}
+function tacTP() { return !!(TC && TC.scope && !TC.scope.arty && !S.zoom); }
+function tacOwn(fn) { // il proprio mezzo e i propri uomini non fermano né la vista né i colpi di chi li guida
+  const V = TC.views.get(TC.scope.u.id), hid = []; if (V) for (const o of [V.veh, V.truck, ...(V.men || [])]) if (o && !o.hidden) { o.hidden = true; hid.push(o); } try { return fn(); } finally { for (const o of hid) o.hidden = false; } }
+function tacTpBase(out) { const sc = TC.scope, u = sc.u, V = TC.views.get(u.id); if (V && V.air) return out.copy(V.air.p); const v = V && (V.veh || V.truck); if (v) return out.copy(v.pos); return tW(u.x, u.y, out); }
+// La telecamera alle spalle: gira attorno alla pedina con lo sguardo, resta sopra il terreno e davanti ai muri.
+function tacTpCam(dt) {
+  const sc = TC.scope, u = sc.u, V = TC.views.get(u.id), v = V && (V.veh || V.truck), air = u.d.kind === 'air', foot = u.d.kind === 'inf' && !u.mnt; tacTpBase(_tca);
+  if (!sc.cp || sc.cp.distanceTo(_tca) > 40) sc.cp = _tca.clone(); else sc.cp.lerp(_tca, 1 - Math.exp(-dt * (foot ? 7 : 16)));
+  const hgt = v ? v.d.hgt : 2, want = air ? 24 : foot ? 5.2 : Math.max(8.5, (v ? v.d.len : 6) * 1.45) * (camera.aspect < 0.8 ? 1.3 : 1), cy = Math.cos(S.yaw), sy = Math.sin(S.yaw), cp = Math.cos(S.pitch), sp = Math.sin(S.pitch), tall = clamp(camera.aspect / 1.25, 0.32, 1), side = (air ? 0 : foot ? 0.95 : 1.5) * tall; // sul telefono in verticale la pedina sta quasi al centro, e un po' più lontana
+  const px = sc.cp.x, py = sc.cp.y + (air ? 3.5 : foot ? 1.95 : hgt + 1.5), pz = sc.cp.z; let D = want;
+  const at = (q, out) => out.set(px + sy * cp * q + cy * side * Math.min(1, q / 3), py - sp * q, pz + cy * cp * q - sy * side * Math.min(1, q / 3));
+  if (!air) for (let q = 1; q <= want; q += 0.6) { at(q, _tcb); const b = WORLD.hitWorld(_tcb.x, _tcb.y, _tcb.z); if ((b && b.k === 'b') || _tcb.y < W.H(_tcb.x, _tcb.z) + 0.35) { D = Math.max(1, q - 0.8); break; } }
+  sc.D += (D - sc.D) * (D < sc.D ? 1 : Math.min(1, dt * 3)); at(sc.D, camera.position); camera.position.y = Math.max(camera.position.y, W.H(camera.position.x, camera.position.z) + 0.6);
+}
+const _tca = new V3(), _tcb = new V3(), _tcc = new V3(), _tcd = new V3();
+const tacLookA = () => Math.atan2(-Math.cos(S.yaw), -Math.sin(S.yaw)); // dove si guarda, come angolo della simulazione
+// Che cosa c'è sotto il mirino in terza persona: si parte da oltre il proprio mezzo e si va fino a cinque chilometri.
+function tacTpRay(out) {
+  camera.getWorldDirection(_tcc); const o = camera.position, d0 = (TC.scope.D || 10) + 1.5;
+  return tacOwn(() => { let R = 5000, k = 'cielo'; for (let t = d0, st; t < 5000; t += st) { st = Math.max(0.7, t * 0.005); _tcd.copy(o).addScaledVector(_tcc, t); const h = hitTest(_tcd); if (h) { let a = t - st, b = t; for (let i = 0; i < 5; i++) { const m = (a + b) / 2; if (hitTest(_tcd.copy(o).addScaledVector(_tcc, m))) b = m; else a = m; } R = b; k = h.k; break; } }
+    const rp = LIFE_M.rangeAt(o, _tcc, R); if (rp && rp > d0 && rp < R) { R = rp; k = 'uomo'; } out.copy(o).addScaledVector(_tcc, R); return { R, k }; });
+}
+function tacDrive(dt) { // ogni fotogramma: levetta o tastiera -> pedina, sguardo -> torretta
+  const sc = TC.scope; if (!sc || sc.arty) return; const u = sc.u, S2 = TC.S; if (!u.alive) return; const J = sc.J, veh = u.d.kind === 'veh' || !!u.mnt, F = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), R = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), jm = Math.hypot(J.x, J.y);
+  if ((F || R || jm > 0.12) && !u.drv) { TG.takeWheel(S2, u, true); if (u.inb) u.inb = null; }
+  if (!!u.mnt !== sc.rid) { tacArm(); TC.barKey = ''; }
+  if (u.drv) { const a = tacLookA(); let D;
+    if (jm > 0.12) { const fx = Math.cos(a), fy = Math.sin(a); D = { x: fx * -J.y - fy * J.x, y: fy * -J.y + fx * J.x, run: jm > 0.88 }; }
+    else if (veh) D = { thr: F, str: R };
+    else { const m = Math.hypot(F, R) || 1, fx = Math.cos(a), fy = Math.sin(a); D = { x: (fx * F - fy * R) / m, y: (fy * F + fx * R) / m, run: !!(keys.ShiftLeft || keys.ShiftRight) }; }
+    D.aim = a; u.drv = D; }
+  else u.aim = tacTurn(u.aim, tacLookA(), 1.5 * dt);
+  // il mirino: distanza, e se la torretta è già sul bersaglio
+  if ((sc.aT = (sc.aT || 0) - dt) <= 0) { sc.aT = 0.12; const el = tq('#tcross'); el.hidden = S.zoom || !sc.keys.length || CINE.on; if (!el.hidden) { const r = tacTpRay(_tcb); (sc.P || (sc.P = new V3())).copy(_tcb); sc.R = r.R; let foe = r.k === 'uomo';
+      const s = TC.M.toSim(_tcb.x, _tcb.z); for (const e of S2.units) if (e.alive && e.side !== TC.me && e.spotted && Math.hypot(e.x - s.x, e.y - s.y) < (e.d.kind === 'inf' ? 9 : 5)) { foe = true; break; }
+      const off = Math.abs(Math.atan2(Math.sin(u.aim - tacLookA()), Math.cos(u.aim - tacLookA()))), rdy = off < 0.06 || !veh; el.className = (foe ? 'foe' : '') + (rdy ? '' : ' turn'); const tx = r.k === 'cielo' ? '' : Math.round(r.R) + ' m'; if (el._t !== tx) { el._t = tx; tq('#tcd').textContent = tx; } } }
+  if (sc.wantF) { sc.wantF -= dt; if (sc.wantF <= 0) sc.wantF = 0; else tacPlayerFire(true); }
+}
+const tacTurn = (a, b, m) => { const d = Math.atan2(Math.sin(b - a), Math.cos(b - a)); return a + clamp(d, -m, m); };
+// Il giocatore spara: dal mirino come sempre; in terza persona il colpo parte dalla bocca dell'arma e va dove punta il mirino.
+const TPLK = { tgun: 'gun', mg: 'mg', agl: 'auto', rpg: 'rkt', javelin: 'msl', tow: 'msl', sniper: 'mg' };
+function tacPlayerFire(again) {
+  const sc = TC.scope, u = sc.u, n0 = S.shots; if (!u.alive || S.mode !== 'play' || S.paused || TC.pause) return; if (!sc.keys.length) { if (u.d.w[0] && u.d.w[0].ind) toast('Per il tiro curvo premi «Tiro dall’alto»', '', 2200); else if (u.mnt) toast('Dal mezzo non si spara: «Scendi a piedi»', '', 2200); return; }
+  if (u.gunk && S.weapon === sc.keys[0]) { if (!again) toast('Arma principale fuori uso: serve un camion dei rifornimenti', 'bad', 2200); return; }
+  const wp = WEAPONS[S.weapon], veh = u.d.kind === 'veh', V = TC.views.get(u.id);
+  if (S.zoom) tacOwn(fire0);
+  else { const off = Math.abs(Math.atan2(Math.sin(u.aim - tacLookA()), Math.cos(u.aim - tacLookA()))); if (veh && off > 0.07) { if (!(S.reload > 0)) sc.wantF = Math.max(sc.wantF || 0, again ? 0 : 2.5); return; } sc.wantF = 0; // la torretta sta ancora girando: il colpo parte appena è in linea
+    if (S.reload > 0) return; tacTpRay(_tcb); const P = _tcb.clone(), base = tacTpBase(new V3()), air = u.d.kind === 'air', h = veh ? (V && V.veh ? V.veh.d.hgt * 0.82 : 2) : air ? -1 : 1.45, mz = base.clone(); mz.y += h; const dir = P.clone().sub(mz).normalize(); mz.addScaledVector(dir, veh ? (S.weapon === 'tgun' ? 5.2 : 2.2) : air ? 3 : 1.1);
+    const cp = camera.position.clone(), cq = camera.quaternion.clone(); camera.position.copy(mz); camera.up.set(0, 1, 0); camera.lookAt(P); camera.updateMatrixWorld(true); S.tpFire = true; S.tpR = Math.max(5, mz.distanceTo(P));
+    try { tacOwn(fire0); } finally { S.tpFire = false; camera.position.copy(cp); camera.quaternion.copy(cq); camera.updateMatrixWorld(true); }
+    if (S.shots > n0 && S.weapon === 'tgun') { fxGun(mz, dir, 1.3, new V3(mz.x, W.H(mz.x, mz.z), mz.z)); if (TC.dustK > 0.15) dustSkirt(new V3(base.x, base.y, base.z), 4, 10, 6, 4); S.shake = Math.max(S.shake, 0.45); } }
+  if (S.shots > n0) { if (S.weapon === 'tgun') { tacRecoil(u, 1.3); sfxBoom(20, false, 1.2); } u.lastFire = TC.S.t; u.lastW = TPLK[S.weapon] || 'mg'; if (wp && !wp.auto) u.dug = 0; }
 }
 function tacScopeCam() { const u = TC.scope.u, p = tW(u.x, u.y); if (TC.scope.arty) { S.camPos.set(p.x, p.y + 3, p.z); return; } S.camPos.set(p.x, p.y + (u.d.kind === 'air' ? 46 : u.d.kind === 'veh' ? (u.d.ht || 2.4) + 0.9 : u.inb ? 1.7 + (u.inb.fl - 1) * 3.1 : 1.7), p.z); }
 function tacScopeExit() {
-  const sc = TC.scope; if (!sc) return; const u = sc.u;
+  const sc = TC.scope; if (!sc) return; const u = sc.u; document.body.classList.remove('tacsc', 'noarm'); tq('#tjoy').hidden = true; tq('#tcross').hidden = true; S.zf = 1;
+  if (!sc.arty) { if (u.alive) TG.takeWheel(TC.S, u, false); u.man = false; u.drv = null; if (sc.spd) { TC.speed = sc.spd; tacSpdUI(); } }
   sc.keys.forEach((k, i) => { const w = u.d.w[i]; if (w && w.ammo && S.arsenal[k] !== undefined) u.ammo[i] = Math.max(0, Math.min(w.ammo, S.arsenal[k])); });
   TC.scope = null; setZoom(false); hudEl.hidden = true; tq('#tzc').hidden = false; mapSvg._k = ''; mapInfo._t = ''; const c = tW(TG.W / 2, TG.H / 2); S.camPos.set(c.x, c.y + 40, c.z); setMap(true); mapUI.hidden = true; Object.assign(S.map, sc.map); S.yaw = sc.yaw; TC.barKey = ''; tacBar(true);
+}
+{ // la levetta sullo schermo: si appoggia il dito e si trascina
+  const J = tq('#tjoy'), k = J.firstElementChild; let id = null;
+  const mv = (e) => { const r = J.getBoundingClientRect(), R = r.width / 2; let x = (e.clientX - r.left - R) / (R * 0.8), y = (e.clientY - r.top - R) / (R * 0.8); const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } if (TC && TC.scope && TC.scope.J) { TC.scope.J.x = x; TC.scope.J.y = y; } k.style.transform = `translate(${(x * R * 0.62).toFixed(1)}px,${(y * R * 0.62).toFixed(1)}px)`; };
+  const up = (e) => { if (id !== e.pointerId) return; id = null; if (TC && TC.scope && TC.scope.J) TC.scope.J.x = TC.scope.J.y = 0; k.style.transform = ''; };
+  J.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); auInit(); id = e.pointerId; try { J.setPointerCapture(id); } catch (er) {} mv(e); });
+  J.addEventListener('pointermove', (e) => { if (id === e.pointerId) { e.stopPropagation(); mv(e); } }); J.addEventListener('pointerup', up); J.addEventListener('pointercancel', up); J.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 // i colpi del giocatore contano nella simulazione: esplosioni vere -> danno ai mezzi vicini; soldati caduti -> forza della squadra
 function tacWorldBlast(p, R, o) {
   if (!TC || TC.simFx || !TC.S || TC.S.phase !== 'battle') return; const s = TC.M.toSim(p.x, p.z), pw = o.power ?? 1;
-  if (s.x < 0 || s.y < 0 || s.x > TG.W || s.y > TG.H) return; const src = TC.scope ? TC.scope.u : null;
+  if (!(s.x >= 0 && s.y >= 0 && s.x <= TG.W && s.y <= TG.H)) return; const src = TC.scope ? TC.scope.u : null;
   TG.blastExt(TC.S, s.x, s.y, { blast: Math.max(5, R * 1.3), dmg: 0, ap: pw * 4.5, pen: pw >= 1 ? 3 : pw >= 0.5 ? 2 : 1, sup: 30 * pw, kind: 'shell' }, TC.me, src);
 }
 function tacVehHit(v, dmg, src) { // colpo diretto su un mezzo della battaglia: la corazza decide
@@ -4571,15 +4728,17 @@ function tacMenWatch() { // soldati caduti senza che li abbia tolti la simulazio
 // ---------- ogni fotogramma ----------
 function tacUpdate(dt) {
   if (!TC || !TC.S || S.paused || TC.over && TC.S.phase !== 'over') return; const S2 = TC.S;
+  if (TC.scope && S2.phase === 'battle') tacDrive(dt);
   if (S2.phase === 'battle' && !TC.pause) { if (TC.speed < 1) { const h = dt * TC.speed; TC.ai.think(h); TG.step(S2, h); } else for (let i = 0; i < TC.speed; i++) { TC.ai.think(dt); TG.step(S2, dt); } }
   for (const u of S2.units) tacView(u);
-  for (const [id, V] of TC.views) { if (!V.u.alive && !S2.units.includes(V.u)) { if (V.kind === 'inf') { for (const P of V.men) if (P.st !== 4) { P.tacViewKill = true; LIFE_M.kill(P); } } if (V.kind === 'air' && V.air && V.u.gone) V.air.st = 'gone'; if (V.truck) tacViewRemove({ truck: V.truck }); TC.views.delete(id); continue; } tacSyncUnit(V, dt); }
-  tacShots(dt); tacFx(); tacEvents(); tacMenWatch(); tacTrUniforms(); tacTrVis(); tacLeaving(dt);
+  for (const [id, V] of TC.views) { if (!V.u.alive && !S2.units.includes(V.u)) { if (!V.bye) { V.bye = true; continue; } /* un fotogramma dopo: prima tacEvents deve trovare la pedina per farla esplodere */ if (V.kind === 'inf') { for (const P of V.men) if (P.st !== 4) { P.tacViewKill = true; LIFE_M.kill(P); } } if (V.kind === 'air' && V.air && V.u.gone) V.air.st = 'gone'; if (V.truck) tacViewRemove({ truck: V.truck }); TC.views.delete(id); continue; } tacSyncUnit(V, dt); }
+  tacShots(dt); tacFx(); tacEvents(); tacWrecks(dt); tacTracksFlush(); tacMenWatch(); tacTrUniforms(); tacTrVis(); tacLeaving(dt);
   for (const u of S2.units) if (u.alive && u.d.digger && u.job && u.mv && u.job.ph === 'dig' && tVis(u) && rnd() < 0.3) { const q = tW(u.x, u.y); SMK.spawn({ x: q.x + rr(-3, 3), y: q.y + 1, z: q.z + rr(-3, 3), vx: rr(-1, 1), vy: rr(0.5, 1.5), vz: rr(-1, 1), life: rr(3, 6), s0: 1.5, s1: rr(5, 8), c0: [0.5, 0.42, 0.32, 0.55], c1: [0.55, 0.48, 0.4, 0], tile: ri(0, 1) }); }
-  if (TC.scope) { if (!TC.scope.u.alive) { toast('La pedina è stata distrutta', 'bad'); tacScopeExit(); } else { tacScopeCam(); const u = TC.scope.u; TC.scope.keys.forEach((k, i) => { const w = u.d.w[i]; if (w && w.ammo && S.arsenal[k] !== undefined) u.ammo[i] = Math.max(0, Math.min(w.ammo, S.arsenal[k])); }); } }
+  if (TC.scope) { const sc = TC.scope; if (!sc.u.alive) { if (!sc.dead) toast('La pedina è stata distrutta', 'bad'); sc.dead = (sc.dead || 0) + dt + 1e-6; if (sc.arty || S.zoom || sc.dead > 3.5) tacScopeExit(); } // in terza persona si resta un momento a guardare
+    else { tacScopeCam(); const u = sc.u; sc.keys.forEach((k, i) => { const w = u.d.w[i]; if (!w || !w.ammo || S.arsenal[k] === undefined) return; if (sc.last && u.ammo[i] > sc.last[i] + 0.5) { S.arsenal[k] = Math.min(w.ammo, S.arsenal[k] + u.ammo[i] - sc.last[i]); renderWeapons(); } u.ammo[i] = Math.max(0, Math.min(w.ammo, S.arsenal[k])); if (sc.last) sc.last[i] = u.ammo[i]; }); } } // i rifornimenti arrivano anche a chi è alla guida
   for (const f of TC.feed) f.life -= dt; if (TC.feed.length && TC.feed[0].life <= 0) { TC.feed = TC.feed.filter((f) => f.life > 0); tacFeedRender(); }
   if ((TC.hudT -= dt) <= 0) { TC.hudT = 0.25; tacHud(); }
-  tacBar(); const ic = !TC.scope || TC.scope.arty; tq('#tlay').style.visibility = ic ? '' : 'hidden'; if (ic) tacIcons();
+  tacBar(); const ic = !TC.scope || TC.scope.arty || tacTP(); tq('#tlay').style.visibility = ic ? '' : 'hidden'; if (ic) tacIcons();
   if ((TC.visT = (TC.visT || 0) - dt) <= 0) { TC.visT = 0.5; tacVisRing(); }
   tacPathLines(dt);
   if (tacAimMode()) { mapUI.hidden = false; tacAimUI(); if ((TC.ringT = (TC.ringT || 0) - dt) <= 0) { TC.ringT = 1; tacRings(); } } else if (!TC.scope && !mapUI.hidden) { mapUI.hidden = true; mapSvg._k = ''; mapInfo._t = ''; }
@@ -4589,7 +4748,7 @@ function tacBldWorld(b, frac, gone) { // il mondo crolla davvero: la simulazione
   if (!TC || !TC.S || !TC.bmap) return; const sb = TC.bmap.get(b.parentB || b); if (!sb || sb.dead) return;
   if (gone) { TG.collapseExt(TC.S, sb, null); return; } sb.hp -= frac * sb.max * 1.2; if (sb.hp <= 0) TG.collapseExt(TC.S, sb, null);
 }
-window.__TAC = () => TC; window.__TG = TG; window.__TACF = { scopeEnter: (u) => tacScopeEnter(u), scopeExit: () => tacScopeExit(), tap: (x, y) => tacTap(x, y) };
+window.__TAC = () => TC; window.__TG = TG; window.__TACF = { scopeEnter: (u, tp) => tacScopeEnter(u, tp), fire: () => fire(), scopeExit: () => tacScopeExit(), tap: (x, y) => tacTap(x, y) };
 
 // ---------- mirino dall'alto per l'artiglieria e gli attacchi aerei ----------
 // Con «Tiro», «Fumo» o «Aereo» la vista scende in verticale sul campo: al centro dello schermo il punto d'arrivo, il cerchio dell'esplosione,

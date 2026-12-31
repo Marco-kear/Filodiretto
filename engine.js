@@ -278,6 +278,7 @@ export function setRenderSize(w, h, pr) {
   if (sceneRT) { sceneRT.setSize(postW, postH); dofRT.setSize(postW, postH); partRT.setSize(postW, postH); bloomPass.setSize(postW, postH); dofMat.uniforms.res.value.set(postW, postH); finalMat.uniforms.uAspect.value = postW / postH; }
 }
 export function renderFrame(time = 0, zoom = false) {
+  for (const f of preRender) f();
   if (!Q.post || !sceneRT) { SSRU.on.value = 0; softMode(false); camera.layers.enable(4); renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
   softMode(true); camera.layers.set(0); renderer.setRenderTarget(sceneRT); renderer.render(scene, camera);
   { SOFTU.d.value = sceneRT.depthTexture; SOFTU.res.value.set(postW, postH); SOFTU.n.value = camera.near; SOFTU.f.value = camera.far;
@@ -379,6 +380,87 @@ export function foliageMat(m, key = 'f') {
   return m;
 }
 
+// Trees are drawn at three levels of detail. Every level holds every tree of its square of the map; the vertex shader folds away
+// the trees that are outside the level's band of distance, and inside the narrow band where two levels meet the pixels are shared out
+// between them by a fixed screen pattern, so a tree never pops from one shape to the next.
+export const preRender = []; // jobs done just before every picture is drawn
+export const LODU = { cam: { value: new V3() }, lod: { value: new THREE.Vector4(0, 0, 1, 0.14) }, lodF: { value: new THREE.Vector4(0, 0, 1, 0.14) }, cone: { value: new THREE.Vector4(0, 0, 1, 1e9) }, cosT: { value: -2 } };
+export function treeMat(m, o = {}) { // o.tier: 0 close, 1 middle, 2 far, 3 close and middle together, -1 always; o.leaf: leaf cards; o.merged: bark and leaves in one mesh; o.depth: the shadow pass; o.set: 1 = the wood's own distances
+  const key = 't' + o.tier + (o.leaf ? 'l' : 'w') + (o.merged ? 'm' : '') + (o.depth ? 'd' : '') + (o.set ? 'f' : '');
+  foliageMat(m, key); const base = m.onBeforeCompile;
+  m.onBeforeCompile = (sh) => {
+    base(sh);
+    sh.uniforms.uLodCam = LODU.cam; sh.uniforms.uLod = o.set ? LODU.lodF : LODU.lod; sh.uniforms.uLodCone = LODU.cone; sh.uniforms.uLodCosT = LODU.cosT;
+    const D = `#define TREE_TIER ${o.tier}\n` + (o.merged ? '#define TREE_MERGED\n' : '') + (o.leaf ? '#define TREE_LEAF\n' : '') + (o.depth ? '#define TREE_DEPTH\n' : '');
+    sh.vertexShader = D + 'uniform vec3 uLodCam; uniform vec4 uLod, uLodCone; uniform float uLodCosT; varying float vLodF; varying float vTreeD; varying float vLeafK;\n#ifdef TREE_MERGED\nattribute float aKind;\n#endif\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vLodF = 1.0; vTreeD = 0.0; vLeafK = 1.0;
+      #ifdef USE_INSTANCING
+      {
+        vec3 tB = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; vec3 tv = tB - uLodCam; float tdw = length(tv), td = tdw * uLod.z; vTreeD = td;
+        #if TREE_TIER >= 0
+          float fa = clamp((td - uLod.x * (1.0 - uLod.w)) / max(uLod.x * uLod.w, 0.001), 0.0, 1.0);
+          float fb = clamp((td - uLod.y * (1.0 - uLod.w)) / max(uLod.y * uLod.w, 0.001), 0.0, 1.0);
+          #if TREE_TIER == 0
+            vLodF = 1.0 - fa;
+          #elif TREE_TIER == 1
+            vLodF = fa < 1.0 ? - fa : 1.0 - fb;
+          #elif TREE_TIER == 2
+            vLodF = (tdw < uLodCone.w || dot(tv, uLodCone.xyz) > uLodCosT * tdw) ? - fb : 1.0; /* outside the cone of close and middle trees the far tree stands in for them */
+          #else
+            vLodF = 1.0 - fb;
+          #endif
+          #ifdef TREE_DEPTH
+            if (abs(vLodF) < 0.5) transformed = vec3(0.0);
+          #else
+            if (vLodF == 0.0) transformed = vec3(0.0);
+          #endif
+        #endif
+        #ifdef TREE_MERGED
+          vLeafK = aKind;
+          #ifdef USE_INSTANCING_COLOR
+            if (aKind > 0.5 && instanceColor.r < 0.0) transformed = vec3(0.0);
+          #endif
+        #endif
+      }
+      #endif`).replace('#include <color_vertex>', `#include <color_vertex>
+      #if defined( TREE_MERGED ) && defined( USE_INSTANCING_COLOR ) && defined( USE_COLOR )
+        vColor.rgb = aKind > 0.5 ? color.rgb * abs(instanceColor.rgb) : color.rgb * (instanceColor.r < 0.0 ? 0.32 : 1.0);
+      #endif`);
+    const fade = `#include <clipping_planes_fragment>
+      #if TREE_TIER >= 0 && ! defined( TREE_DEPTH )
+        if (vLodF < 1.0 && vLodF > -1.0) { float tn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); if (vLodF > 0.0 ? tn > vLodF : (1.0 - tn) > - vLodF) discard; }
+      #endif`;
+    let f = D + 'varying float vLodF; varying float vTreeD; varying float vLeafK;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', fade);
+    if (o.depth) { if (o.leaf) f = f.replace('#include <alphatest_fragment>', `#ifdef USE_ALPHATEST
+        { float th = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (vLeafK > 0.5 && diffuseColor.a < 0.14 + 0.56 * th) discard; } /* a crown lets part of the light through: each texel of shadow is drawn or not by how much leaf covers it */
+      #endif`); }
+    else if (o.leaf) {
+      f = f.replace('#include <alphatest_fragment>', `#ifdef USE_ALPHATEST
+        { float cut = alphaTest * mix(1.0, 0.5, smoothstep(40.0, 420.0, vTreeD)); if (vLeafK < 0.5) cut = 0.0; /* far away the cut is gentler, or thin crowns would dissolve */
+        #ifdef ALPHA_TO_COVERAGE
+          diffuseColor.a = smoothstep(cut, cut + fwidth(diffuseColor.a), diffuseColor.a); if (diffuseColor.a == 0.0) discard;
+        #else
+          if (diffuseColor.a < cut) discard;
+        #endif
+        }
+      #endif`).replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+      #if defined( DOUBLE_SIDED ) && ! defined( FLAT_SHADED )
+        normal *= faceDirection; nonPerturbedNormal = normal; /* a leaf card is lit by where it sits in the crown, whichever of its faces is seen */
+      #endif`).replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>
+      #if NUM_DIR_LIGHTS > 0
+      { vec3 tL = directionalLights[ 0 ].direction; vec3 tV = normalize( vViewPosition );
+        float tBack = pow( clamp( dot( tV, - tL ), 0.0, 1.0 ), 3.0 ), tFar = clamp( 0.4 - dot( normal, tL ) * 0.6, 0.0, 1.0 );
+        vec3 tSun = mix( gSunRaw, gSunLit, 0.5 ); /* the sun through the leaves: the far side of a crown glows, most of all when you look towards the light */
+        reflectedLight.directDiffuse += tSun * diffuseColor.rgb * vec3( 1.12, 1.08, 0.58 ) * RECIPROCAL_PI * ( 0.3 * tFar + 0.4 * tBack * tFar ) * vLeafK;
+      }
+      #endif`);
+    }
+    sh.fragmentShader = f;
+  };
+  m.customProgramCacheKey = () => 'tree-' + key;
+  return m;
+}
+
 /* ---------------- canvas textures ---------------- */
 export function mkCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 export function toTex(c, { srgb = true, rep = false, flipY = true } = {}) {
@@ -412,6 +494,21 @@ export function facadeWindow(kind, style, u, v) {
         T.push(x1 < 0 || (x1 - x0) < cw * 0.08 ? null : [x0 / cw, (x1 + 2) / cw, y0 / ch, (y1 + 2) / ch]); } }
   const bu = u / 16, bv = v / 6.4, fu = bu - Math.floor(bu), fv = bv - Math.floor(bv), ci = Math.min(3, Math.floor(fu * 4)), cj = Math.min(1, Math.floor(fv * 2)), b = T[(Math.round(style) % 4) * 8 + cj * 4 + ci]; if (!b) return null;
   return { u: (Math.floor(bu) + (ci + (b[0] + b[1]) / 2) / 4) * 16, v: (Math.floor(bv) + (cj + (b[2] + b[3]) / 2) / 2) * 6.4, w: (b[1] - b[0]) * 4, h: (b[3] - b[2]) * 3.2 };
+}
+let BARK = null;
+function barkPair() { // furrowed bark that tiles both ways, with the relief to go with it; grey-brown, each species tints it
+  if (BARK) return BARK;
+  const Wd = 256, Ht = 512, hs = new Float32Array(Wd * Ht), wrap = (i, p) => ((i % p) + p) % p;
+  const vnp = (x, y, px, py) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), x0 = wrap(xi, px), x1 = wrap(xi + 1, px), y0 = wrap(yi, py), y1 = wrap(yi + 1, py), a = h2(x0, y0), b = h2(x1, y0), c = h2(x0, y1), d = h2(x1, y1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+  for (let y = 0; y < Ht; y++) for (let x = 0; x < Wd; x++) { const u = x / Wd, v = y / Ht;
+    const wob = (vnp(u * 5, v * 6, 5, 6) - 0.5) * 0.9, n = 0.6 * vnp(u * 11 + wob, v * 3, 11, 3) + 0.28 * vnp(u * 22 + wob * 2, v * 7 + 3.3, 22, 7) + 0.12 * vnp(u * 44, v * 15 + 1.7, 44, 15);
+    const plate = sstep(0.02, 0.3, Math.abs(2 * n - 1) * 1.6), crack = 1 - 0.55 * (1 - sstep(0.0, 0.11, Math.abs(2 * vnp(u * 6 + 9.1, v * 17, 6, 17) - 1))) * (0.4 + 0.6 * vnp(u * 3, v * 5 + 4, 3, 5));
+    const grain = vnp(u * 60, v * 34, 60, 34) * 0.6 + vnp(u * 120 + 5, v * 90, 120, 90) * 0.4; hs[y * Wd + x] = clamp(plate * crack * (0.72 + 0.28 * grain), 0, 1); }
+  const c = mkCanvas(Wd, Ht), g = c.getContext('2d'), im = g.createImageData(Wd, Ht), d = im.data, cn = mkCanvas(Wd, Ht), gn = cn.getContext('2d'), imn = gn.createImageData(Wd, Ht), dn = imn.data;
+  for (let y = 0; y < Ht; y++) for (let x = 0; x < Wd; x++) { const i = y * Wd + x, h = hs[i], v = 92 + 150 * h, j = i * 4; d[j] = v; d[j + 1] = v * 0.94; d[j + 2] = v * 0.86; d[j + 3] = 255;
+    const nx = (hs[y * Wd + wrap(x - 1, Wd)] - hs[y * Wd + wrap(x + 1, Wd)]) * 2.6, ny = (hs[wrap(y - 1, Ht) * Wd + x] - hs[wrap(y + 1, Ht) * Wd + x]) * 2.6, l = Math.hypot(nx, ny, 1); dn[j] = (nx / l * 0.5 + 0.5) * 255; dn[j + 1] = (ny / l * 0.5 + 0.5) * 255; dn[j + 2] = (1 / l * 0.5 + 0.5) * 255; dn[j + 3] = 255; }
+  g.putImageData(im, 0, 0); gn.putImageData(imn, 0, 0);
+  return (BARK = { map: toTex(c, { rep: true }), nrm: toTex(cn, { srgb: false, rep: true }) });
 }
 const TEXGEN = {
   detail() { const c = noiseCanvas(256, 8, 5, (n) => { const v = clamp(128 + (n - 0.5) * 300 + (Math.random() - 0.5) * 50, 0, 255); return [v, v, v]; }); return toTex(c, { srgb: false, rep: true }); },
@@ -467,11 +564,7 @@ const TEXGEN = {
     g.strokeStyle = '#7a6d3c'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(32, 256); g.lineTo(32, 0); g.stroke();
     return toTex(c);
   },
-  bark() {
-    const c = mkCanvas(64, 256), g = c.getContext('2d'); g.fillStyle = '#7d6b52'; g.fillRect(0, 0, 64, 256);
-    for (let y = 0; y < 256; y += 9) { g.fillStyle = `rgba(${pick(['50,40,30', '140,120,95', '90,75,58'])},0.6)`; g.fillRect(0, y, 64, rr(2, 5)); for (let x = 0; x < 64; x += 8) { g.fillStyle = 'rgba(40,32,24,0.4)'; g.fillRect(x + rr(-2, 2), y + 2, 3, 5); } }
-    return toTex(c, { rep: true });
-  },
+  bark() { return barkPair().map; },
   leaf() { const c = noiseCanvas(256, 16, 4, (n) => { const v = 0.7 + 0.55 * n; const k = (0.86 + Math.random() * 0.28) * v; return [160 * k, 182 * k, 125 * k]; }); return toTex(c, { rep: true }); },
   atlas() {
     const S = 512, T = 256, c = mkCanvas(S, S), g = c.getContext('2d'), im = g.createImageData(S, S), d = im.data;
@@ -491,6 +584,63 @@ const TEXGEN = {
     const gr = g.createRadialGradient(384, 384, 0, 384, 384, 124); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.15, 'rgba(255,255,255,0.75)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.2)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = gr; g.fillRect(256, 256, 256, 256);
     return toTex(c, { srgb: false });
+  },
+  barkPalm() {
+    const c = mkCanvas(64, 256), g = c.getContext('2d'); g.fillStyle = '#7d6b52'; g.fillRect(0, 0, 64, 256);
+    for (let y = 0; y < 256; y += 9) { g.fillStyle = `rgba(${pick(['50,40,30', '140,120,95', '90,75,58'])},0.6)`; g.fillRect(0, y, 64, rr(2, 5)); for (let x = 0; x < 64; x += 8) { g.fillStyle = 'rgba(40,32,24,0.4)'; g.fillRect(x + rr(-2, 2), y + 2, 3, 5); } }
+    return toTex(c, { rep: true });
+  },
+  barkN() { return barkPair().nrm; },
+  leafAtlas() {
+    // sixteen tiles of foliage, cut out by alpha: twig sprays with separate leaves for trees seen close, dense clumps for the same trees seen far.
+    // rows: broad leaves, narrow leaves, small round leaves, then needles (spray, clump), a strip of bark and a bare twig
+    const S = Q.ultra ? 2048 : Q.level === 'bassa' ? 512 : 1024, T = S / 4, c = mkCanvas(S, S), g = c.getContext('2d');
+    let sd = 90421; const R = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; }, r2 = (a, b) => a + (b - a) * R(); /* its own dice: every tree is the same on every visit */
+    const col = (k, w) => `rgb(${(54 + 56 * k + 26 * w) | 0},${(78 + 60 * k + 8 * w) | 0},${(35 + 33 * k - 8 * w) | 0})`, ncol = (k) => `rgb(${(30 + 42 * k) | 0},${(60 + 60 * k) | 0},${(36 + 34 * k) | 0})`;
+    const leaf = (x, y, a, L, W, sh, k, w) => {
+      g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, 0);
+      if (sh === 0) { g.bezierCurveTo(L * 0.22, -W * 0.68, L * 0.72, -W * 0.52, L, 0); g.bezierCurveTo(L * 0.72, W * 0.52, L * 0.22, W * 0.68, 0, 0); }
+      else if (sh === 1) { g.bezierCurveTo(L * 0.3, -W * 0.6, L * 0.75, -W * 0.34, L, 0); g.bezierCurveTo(L * 0.75, W * 0.34, L * 0.3, W * 0.6, 0, 0); }
+      else { g.bezierCurveTo(L * 0.02, -W * 0.85, L * 0.62, -W * 0.7, L, 0); g.bezierCurveTo(L * 0.62, W * 0.7, L * 0.02, W * 0.85, 0, 0); }
+      g.fillStyle = col(k, w); g.fill();
+      g.save(); g.clip(); g.fillStyle = 'rgba(8,22,4,0.17)'; g.fillRect(0, 0, L, W); g.restore(); /* half the blade a shade darker: it reads as folded along the rib */
+      g.strokeStyle = `rgba(214,232,158,${0.2 + 0.22 * k})`; g.lineWidth = Math.max(L * 0.04, 0.7 / T); g.beginPath(); g.moveTo(0, 0); g.lineTo(L * 0.92, 0); g.stroke();
+      g.restore();
+    };
+    const twig = (x, y, a, len, w, depth, P, dk) => {
+      const n = Math.max(2, Math.round(len / P.gap)), pts = []; let px = x, py = y, pa = a;
+      for (let i = 0; i <= n; i++) { pts.push([px, py, pa]); pa += r2(-0.13, 0.13) + (P.curl || 0); px += Math.cos(pa) * len / n; py += Math.sin(pa) * len / n; }
+      g.strokeStyle = P.bare ? `rgb(${(96 + r2(-14, 14)) | 0},${(80 + r2(-10, 10)) | 0},${(62 + r2(-8, 8)) | 0})` : 'rgb(82,64,44)'; g.lineCap = 'round'; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); for (const q of pts) g.lineTo(q[0], q[1]); g.stroke();
+      if (depth > 0) for (let i = 1; i < n; i++) if (R() < P.branch) { const s = i % 2 ? 1 : -1; twig(pts[i][0], pts[i][1], pts[i][2] + s * r2(0.5, 0.95), len * r2(0.42, 0.64) * (1 - i / n * 0.45), w * 0.62, depth - 1, P, dk); }
+      if (P.bare) return;
+      for (let i = 1; i <= n; i++) { const q = pts[i], s = i % 2 ? 1 : -1, L = P.L * r2(0.75, 1.2), k = clamp(P.k0 + dk + r2(-0.24, 0.3), 0, 1), wm = R() < 0.1 ? r2(0.3, 1) : 0;
+        leaf(q[0], q[1], q[2] + s * r2(0.5, 1.05), L, L * P.W, P.sh, k, wm); if (P.pair || R() < 0.35) leaf(q[0], q[1], q[2] - s * r2(0.5, 1.05), L * 0.9, L * P.W, P.sh, clamp(k + r2(-0.15, 0.15), 0, 1), 0); }
+      const q = pts[n]; leaf(q[0], q[1], q[2] + r2(-0.2, 0.2), P.L * 1.1, P.L * 1.1 * P.W, P.sh, clamp(P.k0 + dk + 0.2, 0, 1), 0);
+    };
+    const needles = (x, y, a, len, w, dk) => { // a twig bristling with needles on both sides, shorter towards its tip
+      const n = Math.max(3, Math.round(len / 0.0075)), ca = Math.cos(a), sa = Math.sin(a);
+      g.strokeStyle = 'rgb(70,56,40)'; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(x + ca * len, y + sa * len); g.stroke();
+      for (let i = 0; i <= n; i++) { const t = i / n, px = x + ca * len * t, py = y + sa * len * t, L = 0.03 * (1 - t * 0.45) * r2(0.8, 1.2);
+        for (const s of [-1, 1]) { const na = a + s * r2(0.75, 1.05); g.strokeStyle = ncol(clamp(0.42 + dk + r2(-0.3, 0.36), 0, 1)); g.lineWidth = Math.max(0.0042, 1 / T); g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(na) * L, py + Math.sin(na) * L); g.stroke(); } }
+    };
+    const frond = (x, y, a, len, dk) => { const n = Math.round(len / 0.043); for (let i = n; i >= 1; i--) { const t = i / (n + 1), px = x + Math.cos(a) * len * t, py = y + Math.sin(a) * len * t, sl = len * 0.46 * (1.08 - t) + 0.02; for (const s of [-1, 1]) needles(px, py, a + s * r2(0.72, 0.95), sl * r2(0.85, 1.1), 0.004, dk + r2(-0.08, 0.08)); } needles(x, y, a, len, 0.007, dk + 0.1); };
+    const tile = (cx, cy, fn) => { g.save(); g.beginPath(); g.rect(cx * T + 2, cy * T + 2, T - 4, T - 4); g.clip(); g.setTransform(T, 0, 0, T, cx * T, cy * T); fn(); g.restore(); g.setTransform(1, 0, 0, 1, 0, 0); };
+    const ROWS = [{ L: 0.118, W: 0.5, sh: 0, gap: 0.062, k0: 0.52, branch: 0.85, pair: true }, { L: 0.124, W: 0.27, sh: 1, gap: 0.046, k0: 0.52, branch: 0.8, pair: true }, { L: 0.07, W: 0.82, sh: 2, gap: 0.04, k0: 0.56, branch: 0.9, pair: true }];
+    ROWS.forEach((P, row) => {
+      for (let cx = 0; cx < 2; cx++) tile(cx, row, () => { for (const a of [-0.42, 0.4]) twig(0.5 + a * 0.1, 0.955, -Math.PI / 2 + a + r2(-0.08, 0.08), 0.46, 0.011, 2, P, -0.34); twig(0.5 + r2(-0.03, 0.03), 0.955, -Math.PI / 2 + r2(-0.1, 0.1), 0.52, 0.012, 2, P, -0.18); twig(0.5, 0.955, -Math.PI / 2 + r2(-0.08, 0.08), 0.62, 0.014, 2, P, 0); });
+      for (let cx = 2; cx < 4; cx++) tile(cx, row, () => {
+        for (let pass = 0; pass < 2; pass++) { const n = pass ? 9 : 10, a0 = r2(0, 6.28); for (let j = 0; j < n; j++) twig(0.5 + r2(-0.08, 0.08), 0.5 + r2(-0.08, 0.08), a0 + j / n * 6.283 + r2(-0.25, 0.25), pass ? r2(0.26, 0.33) : r2(0.32, 0.39), 0.009, 1, P, pass ? 0 : -0.32); }
+        for (let j = 0; j < 80; j++) { const a = r2(0, 6.283), d = Math.sqrt(R()) * 0.36, L = P.L * r2(0.8, 1.15); leaf(0.5 + Math.cos(a) * d, 0.5 + Math.sin(a) * d, r2(0, 6.283), L, L * P.W, P.sh, clamp(P.k0 + r2(-0.2, 0.36), 0, 1), R() < 0.08 ? r2(0.3, 1) : 0); } });
+    });
+    tile(0, 3, () => { frond(0.5, 0.96, -Math.PI / 2 + 0.03, 0.72, -0.26); frond(0.5, 0.96, -Math.PI / 2 - 0.02, 0.86, 0); });
+    tile(1, 3, () => { for (let pass = 0; pass < 2; pass++) { const n = pass ? 6 : 7, a0 = r2(0, 6.28); for (let j = 0; j < n; j++) frond(0.5 + r2(-0.05, 0.05), 0.5 + r2(-0.05, 0.05), a0 + j / n * 6.283 + r2(-0.2, 0.2), pass ? r2(0.3, 0.36) : r2(0.36, 0.43), pass ? 0 : -0.3); } });
+    tile(2, 3, () => { g.fillStyle = 'rgb(126,108,88)'; g.fillRect(0, 0, 1, 1); for (let i = 0; i < 90; i++) { const x = R(), k = r2(0, 1); g.strokeStyle = k < 0.5 ? `rgba(52,42,32,${r2(0.35, 0.8)})` : `rgba(176,158,134,${r2(0.2, 0.5)})`; g.lineWidth = r2(0.006, 0.02); g.beginPath(); let y = r2(-0.2, 0.9), xx = x; g.moveTo(xx, y); for (let j = 0; j < 5; j++) { y += r2(0.05, 0.14); xx += r2(-0.012, 0.012); g.lineTo(xx, y); } g.stroke(); } });
+    tile(3, 3, () => { const P = { gap: 0.08, branch: 0.9, bare: true }; twig(0.5, 0.955, -Math.PI / 2 - 0.05, 0.56, 0.013, 2, P, 0); twig(0.5, 0.955, -Math.PI / 2 + 0.2, 0.44, 0.011, 2, P, 0); });
+    // nothing under the cut-out may be black: where the canvas is empty the colour of the nearest foliage is written under zero alpha, so small copies of the texture keep green edges
+    const im = g.getImageData(0, 0, S, S), d = im.data;
+    for (let ty = 0; ty < 4; ty++) for (let tx = 0; tx < 4; tx++) { const f = ty === 3 ? (tx < 2 ? [50, 88, 52] : [96, 80, 62]) : [100, 134, 58];
+      for (let y = ty * T; y < (ty + 1) * T; y++) for (let x = tx * T; x < (tx + 1) * T; x++) { const i = (y * S + x) * 4, a = d[i + 3]; if (a < 250) { const k = a / 255; d[i] = d[i] * k + f[0] * (1 - k); d[i + 1] = d[i + 1] * k + f[1] * (1 - k); d[i + 2] = d[i + 2] * k + f[2] * (1 - k); } } }
+    const t = new THREE.DataTexture(new Uint8Array(d.buffer), S, S, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = ANI; t.needsUpdate = true; return t;
   },
   leaves() {
     // leaf cluster card: many small leaves with midribs, alpha cut-out
@@ -949,26 +1099,72 @@ scene.add(sun, sun.target);
 // second, wide shadow map for everything outside the sharp one: the far city keeps its long shadows. It gives no light of its own:
 // the sun's shader takes its shadow from this map wherever the near one does not reach (see the patched chunk below).
 export const sunFar = new THREE.DirectionalLight(0x000000, 0);
-sunFar.castShadow = true; sunFar.shadow.mapSize.set(Q.ultra ? 8192 : Q.hi ? 4096 : 2048, Q.ultra ? 8192 : Q.hi ? 4096 : 2048); sunFar.shadow.bias = -0.0015; sunFar.shadow.normalBias = 3; sunFar.shadow.autoUpdate = false;
+sunFar.castShadow = true; sunFar.shadow.mapSize.set(Q.ultra ? 8192 : Q.hi ? 4096 : 2048, Q.ultra ? 8192 : Q.hi ? 4096 : 2048); sunFar.shadow.bias = -0.0015; sunFar.shadow.normalBias = 3; sunFar.shadow.radius = 0; sunFar.shadow.autoUpdate = false;
 scene.add(sunFar, sunFar.target);
 { const C = THREE.ShaderChunk, old = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
   if (C.lights_fragment_begin.includes(old)) C.lights_fragment_begin = C.lights_fragment_begin.replace(old, `
 		#if UNROLLED_LOOP_INDEX == 0
 		{ float shd = 1.0;
+		  vec2 sg0 = vec2( 0.0 ), sg1 = vec2( 0.0 );
+		  #ifdef TREE_LEAF
+		    #define SH_LEAF 1.0
+		  #else
+		    #define SH_LEAF 0.0
+		  #endif
+		  #ifndef TREE_LEAF
+		  { vec3 sc0 = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; vec3 sdx = dFdx( sc0 ), sdy = dFdy( sc0 ); float sdet = sdx.x * sdy.y - sdx.y * sdy.x;
+		    sg0 = abs( sdet ) > 1e-14 ? vec2( sdy.y * sdx.z - sdx.y * sdy.z, sdx.x * sdy.z - sdy.x * sdx.z ) / sdet : vec2( 0.0 ); }
+		  #if NUM_DIR_LIGHT_SHADOWS > 1
+		  { vec3 sc1 = vDirectionalShadowCoord[ 1 ].xyz / vDirectionalShadowCoord[ 1 ].w; vec3 sdx = dFdx( sc1 ), sdy = dFdy( sc1 ); float sdet = sdx.x * sdy.y - sdx.y * sdy.x;
+		    sg1 = abs( sdet ) > 1e-14 ? vec2( sdy.y * sdx.z - sdx.y * sdy.z, sdx.x * sdy.z - sdy.x * sdx.z ) / sdet : vec2( 0.0 ); }
+		  #endif
+		  #endif
 		  if ( directLight.visible && receiveShadow ) {
 		    #if NUM_DIR_LIGHT_SHADOWS > 1
 		      vec3 c0 = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; float kf = smoothstep( 0.43, 0.5, max( abs( c0.x - 0.5 ), abs( c0.y - 0.5 ) ) );
-		      if ( kf < 1.0 ) shd = getShadow( directionalShadowMap[ 0 ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 0 ] );
-		      if ( kf > 0.0 ) { DirectionalLightShadow sf = directionalLightShadows[ 1 ]; shd = mix( shd, getShadow( directionalShadowMap[ 1 ], sf.shadowMapSize, sf.shadowIntensity, sf.shadowBias, sf.shadowRadius, vDirectionalShadowCoord[ 1 ] ), kf ); }
+		      if ( kf < 1.0 ) { gShGrad = sg0; gShAdd = SH_LEAF * 0.00003; shd = getShadow( directionalShadowMap[ 0 ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 0 ] ); }
+		      if ( kf > 0.0 ) { DirectionalLightShadow sf = directionalLightShadows[ 1 ]; gShGrad = sg1; gShAdd = SH_LEAF * 0.00015; shd = mix( shd, getShadow( directionalShadowMap[ 1 ], sf.shadowMapSize, sf.shadowIntensity, sf.shadowBias, sf.shadowRadius, vDirectionalShadowCoord[ 1 ] ), kf ); }
 		    #else
-		      shd = getShadow( directionalShadowMap[ 0 ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 0 ] );
+		      gShGrad = sg0; gShAdd = SH_LEAF * 0.00003; shd = getShadow( directionalShadowMap[ 0 ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 0 ] );
 		    #endif
 		  }
-		  directLight.color *= shd; }
+		  directLight.color *= shd; gSunLit = directLight.color; }
 		#endif`);
   else { sunFar.castShadow = false; sunFar.userData.ok = false; } }
 // cloud shadows: the same noise as the sky's cloud layer, followed from the ground towards the sun up to the cloud base, dims the direct sun.
 // Its three numbers (cover, time, scale) travel in the colour of the second light, which gives no light of its own.
+THREE.ShaderChunk.lights_pars_begin += '\nvec3 gSunRaw = vec3( 0.0 ); vec3 gSunLit = vec3( 0.0 );\n';
+// Soft shadows that harden where they touch: the edge of a shadow is as wide as its caster is far from the ground it falls on.
+// A small search finds how far the casters are, a wider turned disc of samples then draws the edge; the sharp map near the camera only.
+{ const C = THREE.ShaderChunk, a = C.shadowmap_pars_fragment.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )'), b = C.shadowmap_pars_fragment.indexOf('float getShadow(');
+  if (a > 0 && b > 0 && a > b) { let t = C.shadowmap_pars_fragment;
+    t = t.slice(0, a) + `
+			if ( shadowRadius > 0.5 ) {
+				float pa = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ); float pc = cos( pa ), ps = sin( pa ); mat2 prot = mat2( pc, ps, - ps, pc );
+				float zb = 0.0, nb = 0.0;
+				for ( int i = 0; i < PCSS_NA; i ++ ) { float bd = unpackRGBAToDepth( textureLod( shadowMap, shadowCoord.xy + prot * PCSS_A[ i ] * texelSize * 5.0, 0.0 ) ); if ( bd < shadowCoord.z + clamp( dot( gShGrad, prot * PCSS_A[ i ] * texelSize * 5.0 ), - 0.0008, 0.0008 ) ) { zb += bd; nb += 1.0; } }
+				if ( nb > 0.5 ) {
+					float pen = clamp( ( shadowCoord.z - zb / nb ) * shadowRadius, 0.0, 7.0 ) * ( 1.0 - smoothstep( 0.00005, 0.00014, shSlope ) );
+					if ( pen > 1.5 && ! ( nb > float( PCSS_NA ) - 0.5 && pen < 4.5 && shadow < 0.01 ) ) {
+						float wide = 0.0;
+						for ( int i = 0; i < PCSS_NB; i ++ ) { vec2 po = prot * PCSS_B[ i ] * texelSize * pen; wide += step( shadowCoord.z + clamp( dot( gShGrad, po ), - 0.0008, 0.0008 ), unpackRGBAToDepth( textureLod( shadowMap, shadowCoord.xy + po, 0.0 ) ) ); }
+						shadow = mix( shadow, wide / float( PCSS_NB ), smoothstep( 1.5, 3.0, pen ) );
+					}
+				}
+			}
+
+		` + t.slice(a);
+    { const k = 'shadowCoord.z += shadowBias;', i = t.indexOf(k, t.indexOf('float getShadow(')); if (i > 0) t = t.slice(0, i) + k + `
+		float shSlope = ( abs( gShGrad.x ) + abs( gShGrad.y ) ) / shadowMapSize.x; // how much the depth of this surface changes from one texel of the map to the next: a hillside the sun only grazes needs far more margin than a field
+		shadowCoord.z -= min( 1.6 * shSlope, 0.0006 ) + gShAdd;
+` + t.slice(i + k.length); }
+    t = t.replace('float getShadow(', `vec2 gShGrad = vec2( 0.0 ); float gShAdd = 0.0;
+	#define PCSS_NA ${Q.ultra ? 8 : 6}
+	#define PCSS_NB ${Q.ultra ? 12 : 8}
+	const vec2 PCSS_A[ 8 ] = vec2[ 8 ]( vec2( -0.61, 0.35 ), vec2( 0.19, 0.83 ), vec2( 0.72, 0.21 ), vec2( 0.3, -0.36 ), vec2( -0.27, -0.2 ), vec2( -0.45, -0.82 ), vec2( 0.86, -0.5 ), vec2( -0.93, -0.17 ) );
+	const vec2 PCSS_B[ 12 ] = vec2[ 12 ]( vec2( -0.326, -0.406 ), vec2( -0.84, -0.074 ), vec2( -0.696, 0.457 ), vec2( -0.203, 0.621 ), vec2( 0.962, -0.195 ), vec2( 0.473, -0.48 ), vec2( 0.519, 0.767 ), vec2( 0.185, -0.893 ), vec2( 0.507, 0.064 ), vec2( 0.896, 0.412 ), vec2( -0.322, -0.933 ), vec2( -0.792, -0.598 ) );
+	float getShadow(`);
+    C.shadowmap_pars_fragment = t; } else console.warn('soft shadow patch skipped'); }
 export const CSH = { ok: false };
 { const C = THREE.ShaderChunk, old = 'getDirectionalLightInfo( directionalLight, directLight );';
   if (C.lights_fragment_begin.split(old).length === 2) { CSH.ok = true;
@@ -978,6 +1174,9 @@ export const CSH = { ok: false };
 		#endif
 		#if UNROLLED_LOOP_INDEX == 0 && NUM_DIR_LIGHTS > 1
 		  directLight.color *= cshShade( directionalLights[ 1 ].color, vViewPosition, viewMatrix, directionalLights[ 0 ].direction );
+		#endif
+		#if UNROLLED_LOOP_INDEX == 0
+		  gSunRaw = directLight.color; gSunLit = directLight.color;
 		#endif`);
     C.lights_pars_begin += `
 float cshHash( vec2 p ) { p = fract( p * vec2( 123.34, 456.21 ) ); p += dot( p, p + 45.32 ); return fract( p.x * p.y ); }
@@ -996,7 +1195,9 @@ scene.add(hemi);
 export const sunDir = new V3(0, 1, 0);
 export function focusShadow(center, radius) {
   const cam = sun.shadow.camera;
-  const tx = radius * 2 / Q.shadow; sun.shadow.normalBias = Math.min(0.6, Math.max(0.1, tx * 2.2)); // tighter when the shadow map is concentrated on a small area, so people's feet touch their shadows
+  const tx = radius * 2 / Q.shadow, low = 1 / Math.max(0.1, sunDir.y); // the bias follows the size of a texel on the ground and the height of the sun: a soldier's boots and a wheel keep their shadow, a hillside does not stripe
+  sun.shadow.normalBias = Math.min(0.6, Math.max(0.035, tx * 1.5)); sun.shadow.bias = -Math.min(0.0004, (tx * 0.9 + 0.02) / 7900); /* the rest of the margin is worked out pixel by pixel from the slope, in the shader */
+  sun.shadow.radius = Q.hi && tx < 0.5 ? 7900 * (Q.ultra ? 0.024 : 0.02) / tx : 0; // how many texels of soft edge per unit of depth between caster and ground
   const cx = Math.round(center.x / tx) * tx, cz = Math.round(center.z / tx) * tx;
   sun.target.position.set(cx, center.y, cz);
   sun.position.set(cx + sunDir.x * 4000, center.y + sunDir.y * 4000, cz + sunDir.z * 4000);
@@ -1009,10 +1210,23 @@ export function focusFar(center, dt, force) { // the wide map moves in big steps
   if (!force && !FARS.dirty && farC && farC.x === cx && farC.z === cz && farT > 0) return; farC = { x: cx, z: cz }; farT = 15; FARS.dirty = false;
   const cam = sunFar.shadow.camera; sunFar.target.position.set(cx, 0, cz); sunFar.position.set(cx + sunDir.x * 5000, sunDir.y * 5000, cz + sunDir.z * 5000);
   if (cam.right !== R) { cam.left = -R; cam.right = R; cam.top = R; cam.bottom = -R; cam.near = 100; cam.far = 11000; cam.updateProjectionMatrix(); }
+  { const tx = R * 2 / sunFar.shadow.mapSize.x, low = 1 / Math.max(0.1, sunDir.y); sunFar.shadow.normalBias = Math.min(3, tx * 1.5); sunFar.shadow.bias = -Math.min(0.0015, tx * 0.9 / 10900); } /* houses and trees throw their shadows in the distance too, not only towers */
   sunFar.shadow.needsUpdate = true;
 }
 export const flashLights = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xff9a50, 0, 0, 1); scene.add(l); return l; });
 export const megaLight = new THREE.PointLight(0xffa050, 0, 0, 1); scene.add(megaLight);
+// fires give light: a few lamps are shared out, each frame, among the fires that matter most to the camera
+export const fireLights = (Q.hi ? [0, 1, 2] : Q.level === 'media' ? [0] : []).map(() => { const l = new THREE.PointLight(0xff8a3c, 0, 0, 2); l.userData = { k: 0, ph: Math.random() * 9 }; scene.add(l); return l; });
+export function fireGlow(list, dt, time) { // list: [x, y, z, size], the heaviest first; a lamp stays with its fire as long as the fire is on the list
+  const used = list.map(() => false), got = fireLights.map(() => -1);
+  fireLights.forEach((l, i) => { if (l.userData.k <= 0) return; let b = -1, bd = 400; list.forEach((f, j) => { if (used[j]) return; const d = (f[0] - l.position.x) ** 2 + (f[1] - l.position.y) ** 2 + (f[2] - l.position.z) ** 2; if (d < bd) { bd = d; b = j; } }); if (b >= 0) { got[i] = b; used[b] = true; } });
+  fireLights.forEach((l, i) => { const u = l.userData; let j = got[i];
+    if (j < 0 && u.k <= 0.02) { j = used.indexOf(false); if (j >= 0) { used[j] = true; l.position.set(list[j][0], list[j][1], list[j][2]); } }
+    if (j >= 0) { const f = list[j]; l.position.lerp(_fg.set(f[0], f[1], f[2]), Math.min(1, dt * 4)); u.s = f[3]; u.k = Math.min(1, u.k + dt * 2.5); } else u.k = Math.max(0, u.k - dt * 3);
+    const fl = 0.78 + 0.14 * Math.sin(time * 11.3 + u.ph) + 0.1 * Math.sin(time * 23.7 + u.ph * 2.1) + 0.06 * Math.sin(time * 41 + u.ph * 0.7);
+    l.intensity = u.k > 0 ? u.k * fl * 15 * Math.min(9, (u.s || 1) * (u.s || 1)) : 0; });
+}
+const _fg = new V3();
 let flashIdx = 0;
 export function flash(p, power) { const l = flashLights[flashIdx++ % flashLights.length]; l.position.copy(p); l.position.y += 3; l.intensity = power; }
 export function updateLights(dt) { [...flashLights, megaLight].forEach((l, i) => { FLU.p[i].set(l.position.x, l.position.y, l.position.z, l.intensity > 0 ? Math.min(60, l.intensity * 0.012) : 0); FLU.c[i].copy(l.color); }); { const u = sky.material.uniforms, k = sun.castShadow ? Math.min(1.6, sun.intensity * 0.45) : 0; SKYU.top.value.copy(u.uTop.value); SKYU.hor.value.copy(u.uHor.value); SKYU.sun.value.copy(sunDir); SKYU.sunC.value.copy(sun.color).multiplyScalar(k);  if (CSH.ok) { sunFar.color.setRGB(sun.castShadow && Q.level !== 'bassa' && u.uSunDisk.value > 0.5 ? u.uCloud.value : 0, u.uTime.value, u.uCloudScale.value); sunFar.intensity = 1; } }
