@@ -97,6 +97,7 @@ const CARCOLS = [0xe8e8e4, 0xf4f4f0, 0xc8ccd0, 0x9fa3a8, 0x6a6e72, 0x3a3d40, 0x1
 // size: bounding [w,h,d] at scale 1, base at y=0.  beh: wreck | fracture | topple | burn | explode
 const T = {};
 const def = (name, o, build) => { T[name] = Object.assign({ name, hp: 40, flam: 0, beh: 'fracture', shadow: true, deb: 0x9a9184, size: [1, 1, 1], tints: null }, o); T[name].build = build; };
+export const defProp = def; // kit2.js adds its own things to the chest
 def('sedan', { size: [1.82, 1.46, 4.55], hp: 35, flam: 0.7, beh: 'wreck', boom: 0.25, tints: CARCOLS }, (g) => {
   carKit(g, { L: 4.55, W: 1.8, r: 0.32, wb: 2.7, belt: 0.9, roof: 1.44, zA: 0.82, zB: 0.12, zC: -0.95, zD: -1.48, hood: 0.78, deck: 0.94, fl: 0.6 });
 });
@@ -1748,7 +1749,7 @@ function wreckProp(p, from, s = 0.5) {
   const fire = rnd() < catches(p.t, INC, 1); charProp(p, fire ? 1 : 0.35); /* a wreck that did not burn keeps its paint under the dust */
   _e.set(rr(-0.08, 0.08), p.ry + rr(-0.15, 0.15), rr(-0.1, 0.1)); p.q.setFromEuler(_e); p.sy *= 0.9; refreshProp(p);
   const c = propCenter(p, _v);
-  if (fire) ignite(c.x, c.y + 0.5, c.z, clamp(p.t.size[0] * p.sx * 0.55, 0.8, 2.5), rr(40, 110), p); else ignite(c.x, c.y + 0.5, c.z, 0.5, rr(6, 14), null, { noFlame: true, smolder: rr(15, 50) });
+  if (fire) ignite(c.x, c.y + 0.5, c.z, clamp(p.t.size[0] * p.sx * 0.55, 0.8, 2.5), rr(40, 110), p); else ignite(c.x, c.y + 0.5, c.z, 0.5, rr(3, 6), null, { noFlame: true, wisp: true, smolder: rr(6, 14) });
   if (p.t.sink) SINKP.push({ p, t: 0 });
   if (p.t.boom && rnd() < p.t.boom) QUEUE.push({ t: rr(0.6, 4), fn: () => { if (FX.explode) FX.explode(propCenter(p, new V3()), 1.2, 'veh'); blast(propCenter(p, new V3()), 4, { power: 0.7, secondary: true }); } });
 }
@@ -1973,7 +1974,7 @@ function spreads(t) {
 export function ignite(x, y, z, s, dur, ref, o = {}) {
   if (ref) { if (ref.burning) return; ref.burning = true; }
   const active = FIRES.filter((f) => f.t < f.dur).length;
-  FIRES.push({ x, y, z, s, t: active > (Q.level === 'bassa' ? 25 : 80) ? dur : 0, dur, smolder: o.smolder ?? rr(180, 420), ref, af: 0, as: 0, sp: rr(0, 1.5), noFlame: !!o.noFlame, bld: o.bld || null, climb: o.bld ? rr(50, 120) : 0, gen: o.gen || 0 });
+  FIRES.push({ x, y, z, s, t: active > (Q.level === 'bassa' ? 25 : 80) ? dur : 0, dur, smolder: o.smolder ?? rr(180, 420), ref, af: 0, as: 0, sp: rr(0, 1.5), noFlame: !!o.noFlame, wisp: !!o.wisp, blk: o.black ?? (o.wisp ? 0 : o.bld ? 1 : ref && ref.t ? (ref.t.veg || ref.t.flora ? 0.3 : ref.t.beh === 'wreck' || ref.t.beh === 'explode' || ref.t.car ? 1 : 0.55) : 1), bld: o.bld || null, climb: o.bld ? rr(50, 120) : 0, gen: o.gen || 0 });
 }
 function updateFires(dt) {
   let active = 0;
@@ -1985,11 +1986,13 @@ function updateFires(dt) {
     if (!burning && f.t > f.dur + f.smolder) { FIRES.splice(i, 1); continue; }
     if (f.bld && burning && (f.climb -= dt) < 0) { f.climb = rr(60, 140); if ((f.bld.fires || 0) < 4 && f.bld.st !== 'gone') igniteBuilding(f.bld, { y: f.y + f.bld.h / f.bld.floors }); }
     if (f.ref && !f.charred && f.t > f.dur * 0.5) { f.charred = true; charProp(f.ref, 1); if (f.ref.t.veg || (f.ref.t.flora && !SPECIES[f.ref.t.flora].shrub)) { if (f.ref.t.veg === 'palm') { if (f.ref.st < 1) f.ref.sx *= 0.8; } else f.ref.leafless = true; refreshProp(f.ref); } }
-    const fr = f.noFlame ? 0 : 14 * f.s * k * budget, sr = 0.45 * (burning ? 4 * Math.sqrt(f.s) * (0.4 + 0.6 * k) : 0.6 * Math.sqrt(f.s) * Math.max(0, 1 - (f.t - f.dur) / f.smolder)) * budget;
+    const fr = f.noFlame ? 0 : 14 * f.s * k * budget, sr = 0.45 * (f.wisp ? (burning ? 1.6 : 0.5 * Math.max(0, 1 - (f.t - f.dur) / f.smolder)) * Math.sqrt(f.s) : burning ? 4 * Math.sqrt(f.s) * (0.4 + 0.6 * k) : 0.45 * Math.sqrt(f.s) * Math.max(0, 1 - (f.t - f.dur) / f.smolder)) * budget;
     f.af += dt * fr; f.as += dt * sr;
     if (burning && k > 0.3 && rnd() < dt * 3 * f.s * budget) ADD.spawn({ x: f.x + rr(-1, 1) * f.s, y: f.y + rr(0, 2) * f.s, z: f.z + rr(-1, 1) * f.s, vx: rr(-1.5, 1.5), vy: rr(3, 9), vz: rr(-1.5, 1.5), life: rr(1.2, 3), s0: 0.18, s1: 0.05, c0: [8, 3.4, 0.8, 1], c1: [2, 0.4, 0.05, 0], tile: 3, drag: 0.4, grav: -1.2, wind: 1.2 });
     while (f.af >= 1) { f.af--; ADD.spawn({ x: f.x + rr(-1, 1) * f.s, y: f.y + rr(-0.5, 0.8), z: f.z + rr(-1, 1) * f.s, vx: rr(-0.6, 0.6), vy: rr(2.5, 5) * Math.sqrt(f.s), vz: rr(-0.6, 0.6), life: rr(0.45, 0.95), s0: rr(1.4, 2.6) * f.s, s1: rr(0.5, 1.2) * f.s, c0: [5.5, 2.3, 0.6, 1], c1: [2, 0.4, 0.05, 0], tile: 2, drag: 1, grav: -1, wind: 0.3 }); }
-    while (f.as >= 1) { f.as--; const dark = burning ? 1 : 0.6; SMK.spawn({ x: f.x + rr(-1, 1) * f.s, y: f.y + 1.5 * f.s, z: f.z + rr(-1, 1) * f.s, vx: rr(-0.8, 0.8), vy: rr(3, 6) * Math.sqrt(f.s) * (burning ? 1 : 0.6), vz: rr(-0.8, 0.8), life: rr(38, 70) * (burning ? 1 : 0.6), s0: rr(2.6, 4) * f.s, s1: rr(42, 75) * f.s, c0: [0.045 / dark + 0.02, 0.042 / dark + 0.02, 0.04 / dark + 0.02, burning ? 0.95 : 0.6], c1: [0.42, 0.42, 0.44, 0], tile: ri(0, 1), drag: 0.12, grav: -0.32, wind: 1.3 }); }
+    while (f.as >= 1) { f.as--; // black and thick while fuel or a building burns; grey-brown over wood and straw; once the flames are out only a thin pale thread, and over bare ground a wisp that is gone in seconds
+      const lt = 1 - f.blk, g = f.wisp ? 0.46 : burning ? 0.065 + lt * 0.3 : 0.2 + lt * 0.22, al = f.wisp ? 0.3 : burning ? 0.95 - lt * 0.3 : 0.4, sz = f.wisp ? 0.16 : burning ? 1 - lt * 0.35 : 0.4, lf = f.wisp ? 0.2 : burning ? 1 - lt * 0.3 : 0.45;
+      SMK.spawn({ x: f.x + rr(-1, 1) * f.s, y: f.y + (f.wisp ? 0.4 : 1.5) * f.s, z: f.z + rr(-1, 1) * f.s, vx: rr(-0.8, 0.8), vy: rr(3, 6) * Math.sqrt(f.s) * (f.wisp ? 0.35 : burning ? 1 : 0.6), vz: rr(-0.8, 0.8), life: rr(38, 70) * lf, s0: rr(2.6, 4) * f.s * (f.wisp ? 0.5 : 1), s1: rr(42, 75) * f.s * sz * (f.s < 1 ? 0.35 + 0.65 * f.s : 1), c0: [g * 1.03, g, g * 0.95, al], c1: [0.5, 0.5, 0.52, 0], tile: ri(0, 1), drag: 0.12, grav: -0.32, wind: 1.3 }); }
     // spreading
     if (burning && k > 0.5 && !f.noFlame && f.gen < (FIRECOND.dry > 0.6 ? 4 : 2)) { f.sp -= dt; if (f.sp <= 0) { f.sp = rr(1.2, 2.5); const r = 4 + 3 * f.s; W.grid.query(f.x - r, f.z - r, f.x + r, f.z + r, (o) => { if (o.k !== 'p') return; const p = o.ref; if (p.burning || !p.t.flam || p.st >= 3) return; if (Math.hypot(p.x - f.x, p.z - f.z) > r) return; if (rnd() < spreads(p.t)) { const c = propCenter(p, _v); ignite(c.x, c.y, c.z, p.t.veg || p.t.flora ? 1.1 : 0.9, rr(25, 70), p, { gen: f.gen + 1 }); } }); } } /* a fire passes on only to what really burns, and not for ever */
   }

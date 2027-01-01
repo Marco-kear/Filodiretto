@@ -107,6 +107,10 @@ uniform sampler2D tN, tS; uniform float uSea, uAmbW, uSN; uniform vec3 uSun, uSu
       vec2 dd = texture2D(tD, clamp(uv, 0.0, 1.0)).rg; float depth = mix(40.0, dd.r * 40.0, inside);
       vec2 p = vWP.xz;
       vec3 n1 = texture2D(tN, p / 41.0 + uTime * vec2(0.011, 0.006)).xyz * 2.0 - 1.0, n2 = texture2D(tN, p / 13.0 - uTime * vec2(0.016, 0.012)).xyz * 2.0 - 1.0, n3 = texture2D(tN, p / 4.3 + uTime * vec2(-0.03, 0.02)).xyz * 2.0 - 1.0;
+      // close by the surface is never smooth: wavelets a hand wide ride on the ripples; from above, long slicks where the wind does not reach lie flat and bright among the ruffled water
+      float cdn = length(cameraPosition - vWP), fine = 1.0 - smoothstep(30.0, 240.0, cdn);
+      vec3 n4 = texture2D(tN, p / 1.37 + uTime * vec2(0.05, -0.036)).xyz * 2.0 - 1.0, n5 = texture2D(tN, p / 0.53 - uTime * vec2(0.07, 0.05)).xyz * 2.0 - 1.0, nL = texture2D(tN, p / 310.0 + uTime * vec2(0.002, 0.001)).xyz * 2.0 - 1.0;
+      float slick = smoothstep(0.1, 0.5, nL.x + nL.y * 0.6) * 0.55 * smoothstep(5.0, 18.0, depth) * mix(0.5, 1.0, uSea);
       // --- the shore: how far it is, which way it lies, and the wave that is passing here now ---
       float kS = mix(0.3, 1.0, uSea); vec2 suv = clamp(uv, 0.0, 1.0), se = vec2(1.0 / uSN, 0.0);
       float sd = mix(64.0, texture2D(tS, suv).r * 80.0 - 16.0, inside);
@@ -124,12 +128,15 @@ uniform sampler2D tN, tS; uniform float uSea, uAmbW, uSN; uniform vec3 uSun, uSu
       wfoam = smoothstep(0.12, 0.45, length(g)) + smoothstep(0.4, 1.6, e0 * sh) * (1.0 - smoothstep(4.0, 14.0, depth)) + young;
       float br0 = n2.z * 0.5 + 0.5, cd = length(cameraPosition - vWP), kd = 1.0 - 0.75 * smoothstep(120.0, 1400.0, cd); vec4 wk = wakes(p, br0); float csh = cloudSh(vWP);
       vec2 sw = uSea > 0.75 ? (1.0 - smoothstep(250.0, 1600.0, cd)) * vec2(0.6, 0.8) * cos(dot(p, vec2(0.6, 0.8)) * 0.085 - uTime * 0.9 + n1.x * 1.6) * 0.11 + (1.0 - smoothstep(250.0, 1600.0, cd)) * vec2(-0.45, 0.89) * cos(dot(p, vec2(-0.45, 0.89)) * 0.052 - uTime * 0.7 + n1.y * 1.2) * 0.1 : vec2(0.0); /* long swell under the ripples */
-      vec3 N = normalize(vec3((n1.x + n2.x * 0.7 + n3.x * 0.35) * kd + sw.x - g.x * 2.6 - wk.z * 2.2 + swN.x * 1.3, 2.9, (n1.y + n2.y * 0.7 + n3.y * 0.35) * kd + sw.y - g.y * 2.6 - wk.w * 2.2 + swN.y * 1.3));
+      vec3 N = normalize(vec3((n1.x + n2.x * 0.7 + n3.x * 0.35) * kd * (1.0 - slick) + (n4.x * 0.3 + n5.x * 0.17) * fine * (1.0 - slick) + sw.x - g.x * 2.6 - wk.z * 2.2 + swN.x * 1.3, 2.9, (n1.y + n2.y * 0.7 + n3.y * 0.35) * kd * (1.0 - slick) + (n4.y * 0.3 + n5.y * 0.17) * fine * (1.0 - slick) + sw.y - g.y * 2.6 - wk.w * 2.2 + swN.y * 1.3));
       vec3 V = normalize(cameraPosition - vWP); float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
       vec3 R = reflect(-V, N); vec3 skyc = mix(uHor, uTop, clamp(R.y * 1.6, 0.0, 1.0));
       float sp = (pow(max(dot(R, uSun), 0.0), 900.0) * 6.0 + pow(max(dot(R, uSun), 0.0), 60.0) * 0.12) * csh;
+      { vec3 Ng = normalize(vec3(N.x + (n4.x + n5.x * 0.8) * 0.5, N.y, N.z + (n4.y + n5.y * 0.8) * 0.5)); float gl = pow(max(dot(reflect(-V, Ng), uSun), 0.0), 260.0); // the sun's road: every wavelet that faces it flashes
+        sp += gl * 2.4 * csh * (1.0 - smoothstep(120.0, 900.0, cdn)) * (1.0 - 0.6 * slick); }
       vec3 deep = mix(vec3(0.03, 0.07, 0.06), vec3(0.015, 0.07, 0.11), uSea), shallow = mix(vec3(0.18, 0.22, 0.16), vec3(0.09, 0.33, 0.33), uSea);
       vec3 body = mix(shallow, deep, smoothstep(0.0, 14.0, depth)) * uAmbW * (0.62 + 0.38 * csh);
+      body *= (0.9 + 0.2 * (nL.y * 0.5 + 0.5)) * mix(vec3(1.0), vec3(0.92, 1.0, 1.06), slick);                 /* no two stretches of sea are the same colour */
       { float shl = 1.0 - smoothstep(0.0, 24.0 * kS, sd); vec3 pale = mix(mix(vec3(0.24, 0.27, 0.18), vec3(0.34, 0.33, 0.24), 1.0 - smoothstep(0.0, 5.0 * kS, sd)), mix(vec3(0.16, 0.4, 0.37), vec3(0.4, 0.45, 0.36), 1.0 - smoothstep(0.0, 6.0 * kS, sd)), uSea);
         body = mix(body, pale * uAmbW * (0.62 + 0.38 * csh), shl * 0.6); }                                   /* the last metres before the sand: the bottom shows through, pale and warm */
       body *= 1.0 - 0.16 * sfront * snear * (1.0 - sbrk);                                                     /* the steep face of a wave about to break is in its own shade */
@@ -149,6 +156,8 @@ uniform sampler2D tN, tS; uniform float uSea, uAmbW, uSN; uniform vec3 uSun, uSu
       float edge = (1.0 - smoothstep(0.1, 0.7 + 0.8 * kS, sd)) * (0.55 + 0.45 * lace2);
       float br = lace;
       float caps = uSea > 0.75 ? smoothstep(0.62, 0.88, n1.x * 0.7 + nb.x * 0.9 + n2.y * 0.35) * lace * 0.4 * smoothstep(8.0, 30.0, depth) * (1.0 - 0.7 * smoothstep(300.0, 2500.0, cd)) : 0.0; /* a few scattered whitecaps where the wind gusts */
+      if (uSea > 0.75) { vec2 wq = vec2(dot(p, vec2(0.8, 0.6)) / 150.0, dot(p, vec2(-0.6, 0.8)) / 8.5) + uTime * vec2(0.004, 0.0); // lines of foam the wind draws along its own way
+        caps += smoothstep(0.64, 0.8, texture2D(tN, wq).x * 0.7 + texture2D(tN, wq * vec2(2.3, 1.0) + 0.37).y * 0.3) * lace2 * 0.2 * smoothstep(8.0, 24.0, depth) * (1.0 - slick) * (1.0 - 0.85 * smoothstep(150.0, 1400.0, cd)); }
       float foam = clamp((surf + swash + edge) * inside + caps + wfoam * (0.6 + 0.4 * br) + wk.x, 0.0, 1.0);
       col = mix(col, vec3(0.86, 0.9, 0.92) * uAmbW * (0.7 + 0.3 * csh), foam);
       // water running over the land: muddy, churned, full of foam

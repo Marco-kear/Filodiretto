@@ -966,12 +966,13 @@ export function fieldAt(x, z) { // -> { td: metri al confine del campo, ph: colt
   const tdU = fh1(k, bh + 91) < 0.22 ? 1e4 : Math.min(fu, L - fu), td = Math.min(tdB, tdV, tdU);
   const hg = (tdB <= Math.min(tdV, tdU) ? fh1(bx + 13, bz + 5) < 0.75 : fh1(k, bh + 13) < (tdV < tdU ? 0.22 : 0.12)) && fvn(x / 1800 + 77, z / 1800 + 77) >= 0.35;
   const bk = tdB <= Math.min(tdV, tdU) ? 0 : tdV < tdU ? 1 : 2; // 0 = confine dell'appezzamento, 1 = fra due strisce, 2 = taglio di traverso
-  return { td, ph: fh1(k * 131 + iu, bh + 3), hg, est: fh1(bx + 3, bz + 11), cx: bx, cy: bz, bk, hr: bk === 0 ? fh1(bx + 13, bz + 5) : fh1(k, bh + 13), ang: rB };
+  return { td, ph: fh1(k * 131 + iu, bh + 3), hg, est: fh1(bx + 3, bz + 11), cx: bx, cy: bz, bk, hr: bk === 0 ? fh1(bx + 13, bz + 5) : fh1(k, bh + 13), ang: rB, v };
 }
 const FIELD_GLSL = `
 uint fhsh(ivec2 p) { uint x = uint(p.x + 65536), y = uint(p.y + 65536); uint h = x * 374761393u + y * 668265263u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
 float fh1(vec2 p) { return float(fhsh(ivec2(floor(p))) & 16777215u) / 16777216.0; }
 float fvn(vec2 x) { vec2 i = floor(x), f = fract(x), u = f * f * (3.0 - 2.0 * f); return mix(mix(fh1(i), fh1(i + vec2(1.0, 0.0)), u.x), mix(fh1(i + vec2(0.0, 1.0)), fh1(i + vec2(1.0, 1.0)), u.x), u.y); }
+float fV = 0.0; // metres across the strip: the furrows and the rows of a crop run along it
 vec4 fieldAt(vec2 P) { // appezzamenti e strisce: lo stesso disegno di fieldAt in engine.js
   float sA = 0.8 + 0.5 * fvn(P / 3100.0 + 41.0); vec2 Wp = P + (vec2(fvn(P / 520.0 + 3.0), fvn(P / 520.0 + 9.0)) - 0.5) * 110.0;
   float Gs = 720.0 * sA; vec2 Qf = Wp / Gs, ci = floor(Qf), cf = Qf - ci, cid = ci; float f1 = 8.0, f2 = 8.0;
@@ -985,19 +986,20 @@ vec4 fieldAt(vec2 P) { // appezzamenti e strisce: lo stesso disegno di fieldAt i
   float tdV = min(v - b0, b1 - v), L = 150.0 + 420.0 * fh1(vec2(k, bh + 57.0)), uu = (u + fh1(vec2(k, bh + 73.0)) * L) / L, iu = floor(uu), fu = (uu - iu) * L;
   float tdU = fh1(vec2(k, bh + 91.0)) < 0.22 ? 1e4 : min(fu, L - fu), td = min(tdB, min(tdV, tdU));
   float hg = (tdB <= min(tdV, tdU) ? step(fh1(cid + vec2(13.0, 5.0)), 0.75) : step(fh1(vec2(k, bh + 13.0)), tdV < tdU ? 0.22 : 0.12)) * step(0.35, fvn(P / 1800.0 + 77.0));
+  fV = v;
   return vec4(td, fh1(vec2(k * 131.0 + iu, bh + 3.0)), hg, fh1(cid + vec2(3.0, 11.0)));
 }
 `;
-export const FOREST = { tex: { value: _noFor }, p: { value: new THREE.Vector4(1000, 0, 1e9, 1e9) }, c: { value: new THREE.Color(0.05, 0.09, 0.045) }, land: { value: 0 } }; // land: how much of the open country is farmed
+export const FOREST = { tex: { value: _noFor }, p: { value: new THREE.Vector4(1000, 0, 1e9, 1e9) }, c: { value: new THREE.Color(0.05, 0.09, 0.045) }, land: { value: 0 }, near: { value: 0 } }; // land: how much of the open country is farmed
 export const ALT = { value: new THREE.Vector4(1e9, 1e9, 1e9, 1e9) }, ALTR = { value: new THREE.Vector4(1e9, 1e9, 1e9, 1e9) }; // metres above which bare rock, then snow, take over (start, full, start, full): inside the map, and on the land beyond it
 export function terrainMat(map, ring = false) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, vertexColors: true }); // on the map the vertex colours carry the shading of hollows and crests; beyond it, the colour of the land
   if (ring) m.defines = { RING: '' };
   const det = tex('detail');
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.detail = { value: det }; sh.uniforms.uSnow = SNOW; sh.uniforms.uSand = SAND; sh.uniforms.uRock = ROCK; Object.assign(sh.uniforms, ssrUniforms(), { uWet: WET, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, tForest: FOREST.tex, uForP: FOREST.p, uForC: FOREST.c, uLand: FOREST.land, uBed: BEDU, uAlt: ring ? ALTR : ALT });
+    sh.uniforms.detail = { value: det }; sh.uniforms.uSnow = SNOW; sh.uniforms.uSand = SAND; sh.uniforms.uRock = ROCK; Object.assign(sh.uniforms, ssrUniforms(), { uWet: WET, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, tForest: FOREST.tex, uForP: FOREST.p, uForC: FOREST.c, uLand: FOREST.land, uCropNear: FOREST.near, uTimeT: SHOCK.time, uBed: BEDU, uAlt: ring ? ALTR : ALT });
     sh.vertexShader = 'varying vec3 vWP2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWP2 = (modelMatrix * vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader = SSR_GLSL + FIELD_GLSL + '\nuniform sampler2D detail, tForest; uniform float uSnow, uSand, uWet; uniform vec3 uSkyT, uSkyH, uSunW, uForC; uniform vec4 uRock, uForP, uAlt; uniform float uLand, uBed; varying vec3 vWP2; float tPaved = 0.0, tWorn = 0.0, tPud = 0.0, tSteep = 0.0, tBig = 0.5, tSnowK = 0.0, tUp = 1.0;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.86 - 0.3 * tWorn, tPaved); roughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * uWet), 0.05, tPud);').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    sh.fragmentShader = SSR_GLSL + FIELD_GLSL + '\nuniform sampler2D detail, tForest; uniform float uSnow, uSand, uWet; uniform vec3 uSkyT, uSkyH, uSunW, uForC; uniform vec4 uRock, uForP, uAlt; uniform float uLand, uBed, uCropNear, uTimeT; varying vec3 vWP2; float tPaved = 0.0, tWorn = 0.0, tPud = 0.0, tSteep = 0.0, tBig = 0.5, tSnowK = 0.0, tUp = 1.0, tVeg = 0.0, tBare = 0.0, tSandWet = 0.0;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.86 - 0.3 * tWorn, tPaved); roughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * uWet), 0.05, tPud); roughnessFactor = mix(roughnessFactor, 0.2, tSandWet * 0.85);').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       if (tPud > 0.01) { // standing water mirrors the sky and whatever stands or burns beyond it
         vec3 Vw = normalize(vWP2 - cameraPosition); vec2 rp = (texture2D(detail, vWP2.xz / 1.3).rg - 0.5) * 0.03; vec3 Nw = normalize(vec3(rp.x, 1.0, rp.y)); vec3 Rw = reflect(Vw, Nw);
         float fr = 0.03 + 0.97 * pow(1.0 - max(dot(-Vw, Nw), 0.0), 5.0); vec3 sk = mix(uSkyH, uSkyT, pow(max(Rw.y, 0.0), 0.45));
@@ -1021,22 +1023,33 @@ export function terrainMat(map, ring = false) {
         vec3 tone = mix(mix(vec3(1.06, 1.02, 0.95), vec3(1.1, 1.03, 0.84), veg), mix(vec3(0.93, 0.95, 0.96), vec3(0.88, 0.98, 0.88), veg), smoothstep(0.3, 0.7, d4 * 0.7 + d2 * 0.3)) * mix(vec3(1.0), 0.88 + 0.24 * vec3(plot, fract(plot * 7.3) * 0.6 + 0.4 * plot, fract(plot * 3.1)), veg * 0.8);
         diffuseColor.rgb *= mix(vec3(1.0), tone, tSoil);
         { // farmed country: each plot under its own crop — ripening grain, fresh plough, root crops, hay — with hedges along some of the boundaries. Only on gentle ground, and not at the observer's feet, where the real grass stands
-          float fk = uLand * veg * tSoil * (1.0 - smoothstep(0.03, 0.12, 1.0 - tUp)) * smoothstep(140.0, 460.0, distance(vWP2, cameraPosition));
+          float fk = uLand * veg * tSoil * (1.0 - smoothstep(0.03, 0.12, 1.0 - tUp)) * mix(smoothstep(140.0, 460.0, distance(vWP2, cameraPosition)), 1.0, uCropNear) * mix(1.0, smoothstep(1.6, 3.4, vWP2.y), step(0.5, uBed));
           if (fk > 0.01) { float ph = FA.y, lum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) / 0.3;
-            vec3 crop = ph < 0.34 ? diffuseColor.rgb : (ph < 0.52 ? vec3(0.56, 0.47, 0.2) : ph < 0.68 ? vec3(0.33, 0.25, 0.165) : ph < 0.86 ? vec3(0.13, 0.26, 0.085) : vec3(0.42, 0.47, 0.21)) * clamp(lum, 0.7, 1.3) * (0.86 + 0.28 * d2);
+            vec3 crop = ph < 0.34 ? diffuseColor.rgb : (ph < 0.46 ? vec3(0.56, 0.47, 0.2) : ph < 0.52 ? vec3(0.2, 0.29, 0.1) : ph < 0.68 ? vec3(0.33, 0.25, 0.165) : ph < 0.86 ? vec3(0.13, 0.26, 0.085) : vec3(0.42, 0.47, 0.21)) * clamp(lum, 0.7, 1.3) * (0.86 + 0.28 * d2);
             diffuseColor.rgb = mix(diffuseColor.rgb, crop, fk * 0.8);
+            { float rp = fV * 6.2832 / 0.95, rf = (1.0 - smoothstep(0.5, 2.0, fwidth(rp))) * fk, cr = cos(rp); // the plough's furrows, the rows of roots, the drill lines of the grain
+              if (ph >= 0.52 && ph < 0.68) diffuseColor.rgb *= 1.0 + rf * (0.2 * cr + 0.16 * (d3 - 0.5));
+              else if (ph >= 0.68 && ph < 0.86) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.15, 0.1) * clamp(lum, 0.7, 1.3) * (0.8 + 0.4 * d3), (1.0 - smoothstep(-0.55, 0.35, cr)) * rf * 0.75);
+              else if (ph >= 0.34 && ph < 0.46) diffuseColor.rgb *= 1.0 + 0.07 * cos(rp * 2.0) * (1.0 - smoothstep(0.5, 2.0, fwidth(rp * 2.0))) * fk;
+              else if (ph >= 0.46 && ph < 0.52) { float rm = fV * 6.2832 / 0.8; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.17, 0.11) * clamp(lum, 0.7, 1.3) * (0.8 + 0.4 * d3), (1.0 - smoothstep(-0.5, 0.45, cos(rm))) * (1.0 - smoothstep(0.5, 2.0, fwidth(rm))) * fk * 0.7); } } /* the earth shows between the rows of maize */
             float hedge = (1.0 - smoothstep(2.5, 5.0, FA.x + (d1 - 0.5) * 3.0)) * FA.z * (1.0 - smoothstep(4.0, 12.0, fw));
             diffuseColor.rgb = mix(diffuseColor.rgb, uForC * 1.5 * (0.6 + 0.8 * d3), hedge * fk); } }
         vec3 earth = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) * vec3(1.22, 1.0, 0.76);
         float bare = smoothstep(0.52, 0.68, d2 * 0.55 + d1 * 0.2 + d4 * 0.25) * tSoil; diffuseColor.rgb = mix(diffuseColor.rgb, earth, bare * mix(0.28, 0.7, veg));
         float trk = (1.0 - smoothstep(0.3, 0.8, abs(td - 0.85))) * (1.0 - smoothstep(0.8, 2.5, fw)) * 0.75 + (1.0 - smoothstep(1.5, 2.6, td)) * (1.0 - smoothstep(3.0, 9.0, fw)) * 0.35;
-        diffuseColor.rgb = mix(diffuseColor.rgb, earth * 1.12, trk * tSoil * 0.8); } }
+        diffuseColor.rgb = mix(diffuseColor.rgb, earth * 1.12, trk * tSoil * 0.8); tVeg = veg * tSoil; tBare = clamp(bare + trk * tSoil, 0.0, 1.0); } }
       if (uBed > 0.5 && vWP2.y < 1.4) { // the bed: pale sand and gravel in the shallows, weed and dark silt lower down; above the water line a band of damp ground
         float dp = clamp(-vWP2.y / 7.0, 0.0, 1.0); vec3 silt = mix(vec3(0.5, 0.45, 0.34), vec3(0.17, 0.2, 0.17), smoothstep(0.0, 0.8, dp)) * (0.72 + 0.56 * d1) * (0.82 + 0.36 * d2);
         silt = mix(silt, silt * vec3(1.4, 1.36, 1.25), smoothstep(0.62, 0.78, d3) * (1.0 - dp) * 0.6); // stones showing through
         silt = mix(silt, vec3(0.1, 0.17, 0.09) * (0.7 + 0.6 * d1), smoothstep(0.55, 0.75, d2 * 0.6 + d4 * 0.4) * smoothstep(0.08, 0.3, dp) * 0.6); // patches of weed
         diffuseColor.rgb = mix(diffuseColor.rgb, silt, bed * (1.0 - tSteep * 0.6));
-        diffuseColor.rgb *= 1.0 - 0.22 * (1.0 - bed) * (1.0 - smoothstep(0.3, 1.3, vWP2.y + (d1 - 0.5) * 0.5)) * (1.0 - tSteep); }
+        diffuseColor.rgb *= 1.0 - 0.22 * (1.0 - bed) * (1.0 - smoothstep(0.3, 1.3, vWP2.y + (d1 - 0.5) * 0.5)) * (1.0 - tSteep);
+        { float yy = vWP2.y + (d1 - 0.5) * 0.35, ws = (1.0 - bed) * (1.0 - smoothstep(0.12, 0.7, yy)) * (1.0 - tSteep); tSandWet = ws; diffuseColor.rgb *= 1.0 - 0.2 * ws; // sand the last wave has just left: dark and shining
+          float wr = ((1.0 - smoothstep(0.0, 0.07, abs(yy - 0.82))) * step(0.42, d2) + (1.0 - smoothstep(0.0, 0.05, abs(yy - 1.25))) * step(0.5, d1) * 0.7) * (1.0 - bed) * (1.0 - tSteep) * (1.0 - smoothstep(40.0, 260.0, distance(vWP2, cameraPosition))); // the lines of wrack the high water left
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.085, 0.05) * (0.6 + 0.8 * d3), wr * 0.55);
+          if (vWP2.y < 0.1) { float tc = uTimeT * 0.5; vec2 cu = vWP2.xz / 4.3; float ca = texture2D(detail, cu + vec2(tc * 0.031, tc * 0.019)).r, cb = texture2D(detail, cu * 1.31 - vec2(tc * 0.023, -tc * 0.027) + 0.4).r; // sunlight gathered by the ripples dances on the bed
+            float cs = (1.0 - smoothstep(0.0, 0.13, abs(ca - cb))) * bed * (1.0 - smoothstep(0.3, 3.2, -vWP2.y)) * smoothstep(0.02, 0.2, uSunW.y) * (1.0 - smoothstep(60.0, 420.0, distance(vWP2, cameraPosition)));
+            diffuseColor.rgb += diffuseColor.rgb * cs * 0.55 + vec3(0.02, 0.024, 0.018) * cs; } } }
       #ifdef RING
       tBig = texture2D(detail, vWP2.xz / 2900.0).r * 0.67 + texture2D(detail, vWP2.xz / 780.0 + 0.3).r * 0.33; // the lie of the far land, finer than its few vertices: spurs, hollows, ravines
       diffuseColor.rgb *= 0.72 + 0.56 * tBig;
@@ -1053,22 +1066,33 @@ export function terrainMat(map, ring = false) {
         #else
         float fo = texture2D(tForest, vWP2.xz / uForP.x + 0.5).r; fo = smoothstep(0.4, 0.6, fo + (d1 - 0.5) * 0.3 + (d2 - 0.5) * 0.22) * step(0.02, fo);
         #endif
-        fo *= (1.0 - tSnowK) * (1.0 - 0.9 * tSteep) * smoothstep(80.0, 170.0, distance(vWP2, cameraPosition)); // the post itself stands in a clearing
+        fo *= (1.0 - tSnowK) * (1.0 - 0.9 * tSteep) * mix(smoothstep(80.0, 170.0, distance(vWP2, cameraPosition)), 1.0, uCropNear); // the post itself stands in a clearing
         if (fo > 0.01) { vec2 cu = q1 / 43.0; float c0 = texture2D(detail, cu).r, c1 = texture2D(detail, cu + uSunW.xz * 0.011).r;
           float lit = clamp(0.78 + (c0 - c1) * 2.6, 0.42, 1.35) * (0.78 + 0.45 * c0);
           vec3 can = uForC * 1.75 * lit * mix(vec3(1.0), vec3(1.3, 1.12, 0.72), smoothstep(0.5, 0.8, d2) * 0.45); can = mix(can, vec3(0.72, 0.75, 0.78) * lit, uSnow * 0.55);
           float away = smoothstep(90.0, 380.0, distance(vWP2, cameraPosition));
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * vec3(0.5, 0.58, 0.42) * (0.7 + 0.6 * c0), can, away), fo); } }
+          vec3 flo = diffuseColor.rgb * vec3(0.5, 0.58, 0.42) * (0.7 + 0.6 * c0);
+          if (away < 0.99) { float lt = smoothstep(0.3, 0.62, d1 * 0.6 + d3 * 0.4), lf = texture2D(detail, q2 / 0.77 + 0.13).r; // fallen leaves and needles, dark humus between them
+            flo = mix(flo, mix(vec3(0.085, 0.055, 0.03), vec3(0.2, 0.125, 0.055), smoothstep(0.42, 0.6, lf)) * (0.75 + 0.5 * d2), lt * 0.8); tVeg *= 1.0 - 0.7 * fo; }
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(flo, can, away), fo); } }
       diffuseColor.rgb *= (0.8 + 0.4 * d1) * (0.82 + 0.36 * d2) * (0.9 + 0.2 * d3);
       { // up close the ground gets its grain: aggregate, cracks and repair patches on tarmac, clods and blades elsewhere
         float nd = distance(vWP2, cameraPosition), nk = 1.0 - smoothstep(20.0, 160.0, nd);
         float mx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
         tPaved = (1.0 - smoothstep(0.035, 0.1, mx - mn)) * (1.0 - smoothstep(0.3, 0.5, mx)) * (1.0 - tSteep);
-        if (nk > 0.0) { float g1 = texture2D(detail, q1 / 0.47).b, g2 = texture2D(detail, q1.yx / 3.1).g, c1 = texture2D(detail, vWP2.xz / 19.0).r, c2 = texture2D(detail, vWP2.zx / 27.0).g;
+        if (nk > 0.0) { float g1 = texture2D(detail, q1 / 1.7).b * 0.6 + texture2D(detail, q2 / 0.93 + 0.27).b * 0.4, g2 = texture2D(detail, q1.yx / 3.1).g, c1 = texture2D(detail, vWP2.xz / 19.0).r, c2 = texture2D(detail, vWP2.zx / 27.0).g;
           diffuseColor.rgb *= mix(1.0, 0.74 + 0.52 * g1, nk);
           float crack = (1.0 - smoothstep(0.0, 0.012, abs(c1 - 0.5))) * step(0.5, c2) + (1.0 - smoothstep(0.0, 0.009, abs(c2 - 0.46))) * step(0.55, c1);
           diffuseColor.rgb *= 1.0 - 0.6 * clamp(crack, 0.0, 1.0) * tPaved * nk;
-          tWorn = smoothstep(0.45, 0.8, g2) * nk; }
+          tWorn = smoothstep(0.45, 0.8, g2) * nk;
+          { float soil = (1.0 - tPaved) * (1.0 - tSteep) * nk, nn2 = 1.0 - smoothstep(14.0, 90.0, nd);
+            float e0 = texture2D(detail, q2 / 2.3 + 0.31).r, e1 = texture2D(detail, q2 / 2.3 + 0.31 + vec2(0.006, 0.004)).r; // clods and stones stand out of the soil: lit on one side, shaded on the other
+            diffuseColor.rgb *= 1.0 + clamp((e0 - e1) * 7.0, -0.35, 0.45) * soil * (0.3 + 0.7 * tBare);
+            float peb = smoothstep(0.7, 0.76, e0) * soil * (0.2 + 0.8 * tBare); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.5, 1.45, 1.36) + 0.02, peb * 0.55);
+            float k1 = texture2D(detail, vWP2.xz / 3.3 + 0.2).r, k2 = texture2D(detail, vWP2.zx / 5.1 + 0.6).r; // dry earth cracks into plates
+            float mudc = ((1.0 - smoothstep(0.0, 0.016, abs(k1 - 0.5))) + (1.0 - smoothstep(0.0, 0.014, abs(k2 - 0.48)))) * tBare * (1.0 - tVeg) * soil * nn2; diffuseColor.rgb *= 1.0 - 0.4 * clamp(mudc, 0.0, 1.0);
+            float bl = texture2D(detail, q1 * vec2(2.9, 0.9)).r * 0.5 + texture2D(detail, q2 * vec2(0.9, 2.9) + 0.5).r * 0.5; // turf: the blades lie every way
+            diffuseColor.rgb *= 1.0 + (bl - 0.5) * 0.45 * tVeg * (1.0 - tBare) * soil * (1.0 - smoothstep(8.0, 48.0, nd)); } }
         diffuseColor.rgb *= 1.0 - tPaved * (0.15 * smoothstep(0.58, 0.61, d2) + 0.1 * smoothstep(0.45, 0.8, d1) + 0.08 * smoothstep(0.4, 0.7, d4)); // tarmac at any distance: repair patches, oil and tyre dirt, sun-bleached stretches
         tPaved *= 0.85;
         if (uWet > 0.0) { float low = texture2D(detail, vWP2.xz / 37.0).r * 0.7 + texture2D(detail, vWP2.xz / 9.0).g * 0.3; // rain: everything darkens, water gathers in the hollows, most of all on the tarmac
@@ -1077,6 +1101,7 @@ export function terrainMat(map, ring = false) {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       { vec2 tu = vWP2.xz / 3.1; float a0 = texture2D(detail, tu).r, ax = texture2D(detail, tu + vec2(0.004, 0.0)).r, az = texture2D(detail, tu + vec2(0.0, 0.004)).r;
         vec3 nw = transpose(mat3(viewMatrix)) * normal; nw = normalize(nw + vec3(-(ax - a0), 0.0, -(az - a0)) * 1.8);
+        { float nkn = (1.0 - smoothstep(10.0, 80.0, distance(vWP2, cameraPosition))) * (1.0 - tPaved); if (nkn > 0.0) { vec2 tv = vWP2.xz / 0.83 + 0.11; float f0 = texture2D(detail, tv).r, f1 = texture2D(detail, tv + vec2(0.012, 0.0)).r, f2 = texture2D(detail, tv + vec2(0.0, 0.012)).r; nw = normalize(nw + vec3(-(f1 - f0), 0.0, -(f2 - f0)) * 1.5 * nkn); } }
         #ifdef RING
         { vec2 bu = vWP2.xz / 2900.0, bv = vWP2.xz / 780.0 + 0.3; float e = 0.004; // light and shade for the relief sampled above
           float hx = texture2D(detail, bu + vec2(e, 0.0)).r * 0.67 + texture2D(detail, bv + vec2(e * 3.72, 0.0)).r * 0.33, hz = texture2D(detail, bu + vec2(0.0, e)).r * 0.67 + texture2D(detail, bv + vec2(0.0, e * 3.72)).r * 0.33;
@@ -1429,6 +1454,7 @@ export function buildTerrain(M) {
   const TW = Math.min(renderer.capabilities.maxTextureSize, Q.ultra ? (M.texSize || 2048) * (M.texHi ? 4 : 2) : Q.hi ? (M.texSize || 2048) * (M.texHi ? 2 : 1) : (M.texSize || 2048)), cv = mkCanvas(TW, TW), g = cv.getContext('2d');
   const toPx = (x, z) => [(x + half) / S * TW, (z + half) / S * TW];
   M.paint(g, TW, toPx, S / TW);
+  { const pn = 1024, pc = mkCanvas(pn, pn), pg = pc.getContext('2d', { willReadFrequently: true }); pg.drawImage(cv, 0, 0, pn, pn); try { W.paintPx = { d: pg.getImageData(0, 0, pn, pn).data, n: pn, S }; } catch (e) { W.paintPx = null; } } // a small copy of the painted ground, for whoever needs to know what colour the land is at a point
   const F = M.focus || { x: 0, z: 0, r: S * 0.14 }, AX = terrainAxis(N, half, clamp(F.x, -half, half), F.r, KD), AZ = terrainAxis(N, half, clamp(F.z, -half, half), F.r, KD), XS = AX.X, ZS = AZ.X;
   // roads: sampled every 12 m with their heights evened out along the way, so they are cut into slopes and carried on fills instead of draped over them
   const RG = new Map(), RC = 64, rk = (x, z) => Math.floor(x / RC) * 100003 + Math.floor(z / RC), sea = M.water ? 1 : -1e9;

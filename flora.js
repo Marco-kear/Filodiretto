@@ -24,6 +24,10 @@ export const SPECIES = {
   pine: { shape: 'umbrella', trunk: 0.6, wf: 1, W: 0.36, top: 0.72, r0: 0.02, lean: 0.08, row: 3, card: [0.11, 0.17, 0.26], dens: 1, ex: 0.4, ey: 0.8, rise: 0.6, tint: [0.86, 1.0, 0.8], bark: [0.46, 0.31, 0.24] },
   fir: { shape: 'cone', trunk: 0.1, wf: 1, W: 0.2, top: 1, r0: 0.014, lean: 0.01, row: 3, card: [0, 0, 0.2], dens: 1, tint: [0.78, 0.92, 0.84], bark: [0.34, 0.28, 0.24] },
   dead: { shape: 'open', trunk: 0.36, wf: 0.92, W: 0.34, top: 0.74, r0: 0.022, lean: 0.07, row: 3, card: [0.1, 0.16, 0.26], dens: 1, bare: 1, ex: 0.55, ey: 0.5, rise: 1.1, tint: [0.9, 0.86, 0.8], bark: [0.33, 0.3, 0.27] },
+  oak: { shape: 'round', trunk: 0.26, wf: 1.1, W: 0.52, top: 0.66, r0: 0.03, lean: 0.03, row: 0, card: [0.14, 0.21, 0.32], dens: 1.1, ex: 0.8, ey: 0.28, rise: 0.6, tint: [0.72, 0.88, 0.6], bark: [0.3, 0.27, 0.23], gnarl: 1 }, // broad and heavy, the lowest limbs almost level
+  willow: { shape: 'round', trunk: 0.28, wf: 1.1, W: 0.5, top: 0.62, r0: 0.026, lean: 0.06, row: 2, card: [0.1, 0.16, 0.25], dens: 0.95, ex: 0.6, ey: 0.45, rise: 0.9, droop: 1, tint: [0.86, 1.02, 0.6], bark: [0.4, 0.37, 0.31] }, // by the water, its leaves hanging
+  larch: { shape: 'cone', trunk: 0.14, wf: 1, W: 0.19, top: 1, r0: 0.013, lean: 0.01, row: 3, card: [0, 0, 0.2], dens: 0.85, tint: [1.22, 1.18, 0.56], bark: [0.4, 0.3, 0.24] }, // the pale, yellowing conifer among the dark firs
+  baobab: { shape: 'low', trunk: 0.5, wf: 1.1, W: 0.46, top: 0.62, r0: 0.085, lean: 0.02, row: 2, card: [0.1, 0.16, 0.26], dens: 0.5, ex: 0.75, ey: 0.3, rise: 0.5, tint: [0.9, 0.95, 0.6], bark: [0.52, 0.46, 0.42], gnarl: 1 }, // a barrel of a trunk under a thin crown
   // shrubs are measured in metres: a bush about 2.4 wide and 1.6 high, a stretch of field hedge 9 long
   bush: { shape: 'bush', trunk: 0, wf: 1, W: 1.2, row: 0, card: [0, 0.95, 1.4], dens: 0.62, tint: [0.86, 0.94, 0.72], bark: [0.42, 0.36, 0.3], shrub: 1 },
   hedge: { shape: 'hedge', trunk: 0, wf: 1, W: 1.1, row: 2, card: [0, 1.0, 1.5], dens: 0.62, tint: [0.8, 0.9, 0.68], bark: [0.42, 0.36, 0.3], shrub: 1 },
