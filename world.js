@@ -1248,7 +1248,7 @@ function addRubble(x, z, w, d, h, col) {
   scatterRubble(x, z, w, d, h, col);
 }
 export function scorch(p, r) {
-  if (!SCORCH) return; const i = SCORCH.n % 700; SCORCH.n++;
+  if (!SCORCH || (W.onDeck && W.onDeck(p.x, p.z))) return; /* no mark left hanging in the air where a span may fall */ const i = SCORCH.n % 700; SCORCH.n++;
   _e.set(0, rr(0, 6.28), 0); _q.setFromEuler(_e); _m.compose(_v.set(p.x, W.H(p.x, p.z) + 0.12, p.z), _q, _s.set(r * 2, 1, r * 2));
   SCORCH.mesh.setMatrixAt(i, _m); SCORCH.mesh.count = Math.min(700, SCORCH.n); SCORCH.mesh.instanceMatrix.needsUpdate = true;
 }
@@ -1777,6 +1777,7 @@ function updateAnim(dt) {
 }
 function hitProp(p, from, R, d, power, inc = 0) {
   if (p.st >= 2) return;
+  if (p.tag === 'bridge' && power < 0.8) return; // a bridge shrugs off anything light: only heavy shells, bombs and missiles tell on it, and several of them
   if (p.t.fixed) { if (power > 1.5 && !p.char) charProp(p, 0.5); return; }
   const t = p.t, dmg = power * 120 * clamp(1 - d / (R * 2.2), 0, 1), close = clamp(1.15 - d / R, 0, 1); INC = inc;
   if (t.veg || (t.flora && !SPECIES[t.flora].shrub)) { // a tree: felled close in, stripped of part of its crown further out; it burns only if something really sets it alight

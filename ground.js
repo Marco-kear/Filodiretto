@@ -3,9 +3,9 @@
 // sway in the wind and bow to a blast, and the small things of bits.js (stones, flowers, fallen wood, wrack on the beach,
 // litter in the streets) merged into one mesh per square. What grows where is read from the painted ground, the woods,
 // the plots the terrain shader draws, the water line, the roads and the houses.
-import { THREE, W, Q, FOREST, SHOCK, fieldAt, foliageMat, camera, renderer } from './engine.js';
+import { THREE, W, Q, FOREST, SETTLE, SHOCK, fieldAt, foliageMat, camera, renderer } from './engine.js';
 import { MB, BITS } from './bits.js';
-import { onRoad, nearHouse, inClearing } from './town.js';
+import { onRoad, nearHouse, inClearing, onPatch } from './town.js';
 
 const CS = 32, BS = 64, TAU = Math.PI * 2;
 const rng = (seed) => { let s = (seed >>> 0) || 1; return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
@@ -19,6 +19,7 @@ const GD = { meadow: 1, alp: 1, tundra: 0.92, steppe: 0.72, savanna: 0.8, desert
 const CDMAX = 0.08, KINDS = ['lawn', 'dry', 'hay', 'wheat', 'maize', 'root'];
 
 export const GROUND = { on: false, group: null, cells: new Map(), pools: {}, scars: [], U: { gf: { value: new THREE.Vector4(0, 0, 50, 100) }, gv: { value: 1 }, tr: { value: null } }, stats: { cells: 0, tufts: 0, bits: 0, ms: 0, near: 0 } };
+let APRON = 0, YARD = null; // the band of gravel against the walls (metres), the colour of the ground between the houses
 let P = null, THEME = 'euro', LAND = 0, SEA = 0, TAB = {}, SEED = 1, CMAT = null, GRASS = true, CHASE = true, TPL = new Map(), PAINT = null, GCOL = null, FIRST = 0;
 
 /* ---------- the sward and the crops ---------- */
@@ -139,7 +140,7 @@ const _pc = [0, 0, 0];
 const cropOf = (ph) => ph < 0.34 ? 0 : ph < 0.46 ? 1 : ph < 0.52 ? 3 : ph < 0.68 ? 5 : ph < 0.86 ? 2 : 4;
 // -> biome name; fills S (y, tint r g b, crop kind)
 function site(x, z, S) {
-  const H = W.H, y = H(x, z); S.y = y; S.crop = 0;
+  const H = W.H, y = H(x, z); S.y = y; S.crop = 0; if (W.onDeck && W.onDeck(x, z)) return 'none'; // nothing grows on a bridge
   const c = paintAt(x, z, _pc), r = lin(c[0]), g = lin(c[1]), b = lin(c[2]), mx = Math.max(r, g, b), mn = Math.min(r, g, b);
   S.r = r; S.g = g; S.b = b;
   if (W.hasWater) { const wy = W.waterY || 0;
@@ -150,6 +151,11 @@ function site(x, z, S) {
   const fa = FOREST.at ? FOREST.at(x, z) : 0; if (fa > 0.55) { S.r *= 0.6; S.g *= 0.66; S.b *= 0.55; return THEME === 'alpine' || THEME === 'siberia' ? 'conif' : 'wood'; }
   const lum = (c[0] + c[1] + c[2]) / 3; if (lum > 200 && Math.abs(c[0] - c[2]) < 28) return THEME === 'alpine' ? 'rock' : 'none';
   const green = (c[1] - c[0] * 0.8) / 60, sandy = c[0] > 165 && c[0] - c[2] > 40;
+  if (SETTLE.at(x, z) > 0.45) { // between the houses nothing is sown: short grass kept down, or swept earth
+    if (SETTLE.dist(x, z) < APRON || SETTLE.core(x, z) > 0.5) return 'paved'; // against the walls, and in the heart of a town, the ground is laid hard
+    if (THEME === 'africa' || THEME === 'arab') { if (green > 0.15 && !sandy) return 'none'; }
+    else if (green > 0.15 && !sandy && YARD) { const k = Math.max(r, g, b) > 1e-4 ? (0.3 * r + 0.5 * g + 0.2 * b) / (0.3 * YARD[0] + 0.5 * YARD[1] + 0.2 * YARD[2]) : 1, q = Math.min(1.25, Math.max(0.8, k)); S.r = YARD[0] * q; S.g = YARD[1] * q; S.b = YARD[2] * q; return 'yard'; }
+    else if (THEME !== 'africa' && THEME !== 'arab') return 'yard'; }
   if (green > 0.15 && !sandy) {
     if (LAND >= 0.4 && sl < 0.12 && !(W.hasWater && y < (W.waterY || 0) + 3.4) && !inClearing(x, z)) { const F = fieldAt(x, z); if (F.td > 1.6) { const k = cropOf(F.ph); if (k === 5) return 'plough'; if (k === 4) return 'hay'; if (k) { S.crop = k; return 'crop'; } } }
     return THEME === 'alpine' ? 'alp' : THEME === 'siberia' ? 'tundra' : THEME === 'africa' ? 'savanna' : THEME === 'arab' ? 'steppe' : 'meadow';
@@ -168,14 +174,14 @@ function grassCell(cell, lod) {
   const node = (x, z) => Math.min(LN - 1, Math.max(0, Math.round((z - z0) / st + (R() - 0.5) * 0.9))) * LN + Math.min(LN - 1, Math.max(0, Math.round((x - x0) / st + (R() - 0.5) * 0.9)));
   const SC = scarsOf(x0, z0), wy = W.hasWater ? (W.waterY || 0) + 0.12 : -1e9, grid = W.grid, busy = cell.busy, K = {}; for (const k of KINDS) K[k] = [];
   const n = Math.max(2, Math.round(CS / (P.sp * (lod ? P.farK : 1)))), cw = CS / n, far = lod ? 1.12 : 1; let rows = false;
-  const ok = (x, z, y) => !(y < wy) && !onRoad(x, z, 0.45) && !(busy && grid.hit(x, y + 0.4, z)) && !(SC.length && scarred(SC, x, z));
+  const deck = W.onDeck || null, ok = (x, z, y) => !(y < wy) && !onRoad(x, z, 0.45) && !onPatch(x, z, 0.1) && !(deck && deck(x, z)) && !(APRON && SETTLE.dist(x, z) < APRON) && !(busy && grid.hit(x, y + 0.4, z)) && !(SC.length && scarred(SC, x, z));
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = x0 + (i + 0.15 + 0.7 * R()) * cw, z = z0 + (j + 0.15 + 0.7 * R()) * cw, k = node(x, z), b = bio[k];
     if (b === 'crop') { if (inf[k * 4 + 3] !== 1) { rows = true; continue; } if (fieldAt(x, z).td < 0.8) continue; const y = W.H(x, z); if (!ok(x, z, y)) continue; const v = rr(0.9, 1.1); K.wheat.push(x, y - 0.03, z, cw * rr(0.96, 1.1), rr(0.92, 1.1), R() * TAU, v, v, v); continue; } // grain: a close stand, ear by ear
     const gd = GD[b]; if (!gd || R() > gd) continue; const y = W.H(x, z); if (!ok(x, z, y)) continue;
     const pn = vn(x / 23 + 11.3, z / 23 + 5.7), dryish = b === 'steppe' || b === 'savanna' || b === 'desert' || b === 'rock' || (b === 'tundra' && pn > 0.55), kind = b === 'hay' ? 'hay' : dryish ? 'dry' : 'lawn';
     const v = 0.9 + 0.2 * vn(x / 9 + 1.1, z / 9 + 2.3), tr = inf[k * 4] * v, tg = inf[k * 4 + 1] * v * (dryish ? 1 : 1.08), tb = inf[k * 4 + 2] * v * (dryish ? 0.84 : 0.8);
-    let sy = rr(0.85, 1.2) * far; if (b === 'savanna') sy *= 1.5; else if (b === 'yard' || b === 'alp') sy *= 0.8; else if (b === 'road') sy *= 0.9; else if (b === 'meadow' || b === 'bank') sy *= 0.9 + 0.55 * pn; /* longer here, shorter there, as a meadow grows */
+    let sy = rr(0.85, 1.2) * far; if (b === 'savanna') sy *= 1.5; else if (b === 'yard') sy *= 0.5; else if (b === 'alp') sy *= 0.8; else if (b === 'road') sy *= 0.9; else if (b === 'meadow' || b === 'bank') sy *= 0.9 + 0.55 * pn; /* longer here, shorter there, as a meadow grows */
     K[kind].push(x, y - 0.03, z, cw * rr(0.96, 1.12), sy, R() * TAU, tr, tg, tb);
   }
   if (rows) { // maize and roots: plant by plant along the rows the ground is drawn with, block by block of the square
@@ -201,7 +207,7 @@ function makeCell(ix, iz, lod) {
   if (P.bits > 0) { // small things: what lies here depends on the ground, and each stretch of country has its own favourites
     const N = Math.round(CS * CS * CDMAX * P.bits), IT = [], cum = {}; let nv = 0, ni = 0;
     const table = (b) => { let t = cum[b]; if (t) return t; const L = TAB[b] || []; let a = 0; t = { L, c: new Float32Array(L.length) }; for (let i = 0; i < L.length; i++) { a += L[i].w[b === 'hay' ? 'meadow' : b] * (0.25 + 1.5 * Math.pow(vn(x0 / 70 + L[i].id * 7.13, z0 / 70 - L[i].id * 3.71), 2)); t.c[i] = a; } t.sum = a; cum[b] = t; return t; };
-    const put = (B, x, z, b) => { if (onRoad(x, z, 0.35)) return; const y = W.H(x, z), under = y < wy; if (under && !B.wet) return; if (busy && grid.hit(x, y + 0.3, z)) return; if (SC.length && scarred(SC, x, z)) return;
+    const put = (B, x, z, b) => { if (onRoad(x, z, 0.35) || onPatch(x, z, 0.1) || (W.onDeck && W.onDeck(x, z))) return; const y = W.H(x, z), under = y < wy; if (under && !B.wet) return; if (busy && grid.hit(x, y + 0.3, z)) return; if (SC.length && scarred(SC, x, z)) return;
       const t = tpl(B, Math.floor(R() * (B.v || 3))), s = rr(B.s[0], B.s[1]), dark = b === 'wood' || b === 'conif' ? 0.72 : under ? (y < wy - 0.5 ? 0.36 : 0.5) : 1, v = rr(0.86, 1.12) * dark;
       IT.push(t, x, B.wet === 2 ? wy - 0.1 : y - (B.sink || 0), z, R() * TAU, s, v * rr(0.96, 1.04), v, v * rr(0.94, 1.04) * (under ? 1.12 : 1), B.wet === 2 ? 0 : (W.H(x + 0.8, z) - y) / 0.8, B.wet === 2 ? 0 : (W.H(x, z + 0.8) - y) / 0.8); nv += t.nv; ni += t.i.length; };
     for (let q = 0; q < N; q++) { const x = x0 + R() * CS, z = z0 + R() * CS; let b = bio[node(x, z)]; if (b === 'none') continue;
@@ -237,6 +243,7 @@ export function clearGround() {
 // Without it (a fixed post) the ring stays at the foot of the post: sward and small things only.
 export function initGround(group, M, o = {}) {
   clearGround(); GROUND.group = group; if (!group || !M) return;
+  APRON = SETTLE.k.value.y > 0 ? SETTLE.k.value.y - 0.3 : 0; YARD = SETTLE.k.value.x > 0 ? [SETTLE.yard.value.r, SETTLE.yard.value.g, SETTLE.yard.value.b] : null;
   THEME = M.theme || 'arab'; CHASE = !!o.roam; LAND = o.roam ? (FOREST.land.value || 0) : 0; SEED = ((M.seed | 0) * 2654435761 + 977) | 0; GCOL = M.groundCol || null; PAINT = W.paintPx || null;
   SEA = !W.hasWater ? 0 : M.waterKind === 'costa' ? 1 : M.waterKind === 'lago' || M.waterKind === 'fiume' ? 0 : M.id !== 'fiume' && M.id !== 'periferia' ? 1 : 0;
   // R: how far the ring reaches · sp: metres between patches of sward close by · farK: how much wider apart beyond `near` · rowK: spacing of the plants along a row

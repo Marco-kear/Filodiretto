@@ -32,6 +32,8 @@ function hitBox(BH, x0, z0, x1, z1, skip) {
 }
 // for the woods and anything else planted after the town is laid out
 export function onRoad(x, z, m = 0.6) { return !!(T.RH && nearRoad(T.RH, x, z, 14) && NR.d < m); }
+const PC = 24;
+export function onPatch(x, z, m = 0) { const P = T.PR; if (!P) return false; const a = P.get(rkey(Math.floor(x / PC), Math.floor(z / PC))); if (!a) return false; for (const r of a) { const dx = x - r.cx, dz = z - r.cz; if (Math.abs(dx * r.ax + dz * r.az) < r.hl + m && Math.abs(dz * r.ax - dx * r.az) < r.hw + m) return true; } return false; }
 export function nearHouse(x, z, m = 2.5) { return !!(T.BH && hitBox(T.BH, x - m, z - m, x + m, z + m, null)); }
 // ground that was cleared for something built: the woods do not grow back over it
 export function inClearing(x, z) { const C = T.CL; for (let i = 0; i < C.length; i += 4) if (x > C[i] && x < C[i + 2] && z > C[i + 1] && z < C[i + 3]) return true; return false; }
@@ -194,6 +196,80 @@ export function dressTown(info, M) {
   // What people have put there over the years: a farmyard round every barn, bales left in the mown fields, a petrol station on the way
   // into town, a building site, the cemetery behind its wall, a line of pylons striding across everything. Each place is laid out as
   // a whole (its ground, its fence, its things), only where the ground is free and level, and the woods are told to keep out of it.
+  // ================= streets, squares and car parks (v84) =================
+  // What a built-up place has besides houses: trees in a row down its avenues, a car park here and there with its bays marked,
+  // a paved square with a fountain or a monument, benches and lamps, and a yard of hard standing before every workshop and depot.
+  // Everything is set against a street and squared to it, on ground that is free and level.
+  const civic = () => {
+    if (Q.level === 'bassa' || !BL.length) return 0;
+    const n0 = made, CCAP = Q.ultra ? 2800 : Q.hi ? 2000 : 800, full = () => made - n0 > CCAP, stat = { trees: 0, parks: 0, squares: 0, yards: 0 }, TCAP = Q.ultra ? 1100 : Q.hi ? 800 : 320;
+    const GB = new Map(), GC = 70; for (const b of BL) { if (b.parentB || b.st !== 'intact') continue; const k = rkey(Math.floor(b.x / GC), Math.floor(b.z / GC)); let a = GB.get(k); if (!a) GB.set(k, (a = [])); a.push(b); }
+    const dens = (x, z, r = 75) => { let n = 0; const c0 = Math.floor((x - r) / GC), c1 = Math.floor((x + r) / GC), e0 = Math.floor((z - r) / GC), e1 = Math.floor((z + r) / GC); for (let cx = c0; cx <= c1; cx++) for (let cz = e0; cz <= e1; cz++) { const a = GB.get(rkey(cx, cz)); if (a) for (const b of a) if (Math.hypot(b.x - x, b.z - z) < r) n++; } return n; };
+    // on the carriageway of any street (the pavement is not carriageway)
+    const carr = (x, z) => { const c0 = Math.floor((x - 14) / RC), c1 = Math.floor((x + 14) / RC), e0 = Math.floor((z - 14) / RC), e1 = Math.floor((z + 14) / RC); for (let cx = c0; cx <= c1; cx++) for (let cz = e0; cz <= e1; cz++) { const a = RH.get(rkey(cx, cz)); if (!a) continue; for (let i = 0; i < a.length; i += 5) { const hw = a[i + 2], lim = hw - (hw >= 5 ? Math.min(2.6, hw * 0.36) : 0) + 0.45; if (Math.hypot(a[i] - x, a[i + 1] - z) < lim) return true; } } return false; };
+    const freeR = (cx, cz, ax, az, Ln, D, m = 1.5) => { const nx = -az, nz = ax, nu = Math.max(1, Math.ceil((Ln - 2 * m) / 3)), nv = Math.max(1, Math.ceil((D - 2 * m) / 3));
+      for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) { const u = -Ln / 2 + m + (Ln - 2 * m) * i / nu, v = -D / 2 + m + (D - 2 * m) * j / nv, x = cx + ax * u + nx * v, z = cz + az * u + nz * v; if (!free(x - m, z - m, x + m, z + m, null, 0.15)) return false; } return true; };
+    const takeR = (cx, cz, ax, az, Ln, D) => { const ex = Math.abs(ax) * Ln / 2 + Math.abs(az) * D / 2, ez = Math.abs(az) * Ln / 2 + Math.abs(ax) * D / 2; take(cx - ex, cz - ez, cx + ex, cz + ez); T.CL.push(cx - ex, cz - ez, cx + ex, cz + ez); };
+    const AV = th === 'arab' ? null : th === 'africa' ? ['acacia', 'euca'] : th === 'siberia' ? ['birch', 'poplar'] : th === 'alpine' ? ['broad', 'larch', 'broad'] : ['broad', 'broad', 'oak', 'poplar'];
+    const avTree = (x, z, sp, h) => { if (Math.hypot(x - lk.x, z - lk.z) > RMAX || (W.hasWater && H(x, z) < 1.3) || (W.onDeck && W.onDeck(x, z))) return false; if (hitBox(BH, x - 2.4, z - 2.4, x + 2.4, z + 2.4, null) || own(x - 0.6, z - 0.6, x + 0.6, z + 0.6) || props(x - 1.1, z - 1.1, x + 1.1, z + 1.1)) return false;
+      if (sp) { const wf = sp === 'poplar' ? rr(0.45, 0.6) : rr(0.78, 0.98); addProp('tree_' + sp, x, H(x, z) - 0.1, z, rr(0, 6.28), 1, { sx: h * wf, sy: h, sz: h * wf * rr(0.92, 1.08), tag: 'avenue' }); } else addProp('palm', x, H(x, z) - 0.2, z, rr(0, 6), rr(1, 1.25), { sy: h * 1.15, tag: 'avenue' });
+      take(x - 0.5, z - 0.5, x + 0.5, z + 0.5); made++; stat.trees++; return true; };
+    // ---------- tree-lined avenues: the main streets and the wide ones, both sides, a tree every dozen metres ----------
+    const avs = streets.filter((st) => st.pts && st.pts.length > 1 && !st.surf && !st.lot && !st.dirt && (st.main || (st.w || 8) >= 11)).map((st) => [st, (st.main ? 0 : 1) + rnd()]).sort((p, q) => p[1] - q[1]).map((p) => p[0]); // the main streets first, then the others as the dice fall: the trees are spread over the whole town, not spent on its first streets
+    for (const st of avs) { if (full()) break; const w = st.w || 8; if (stat.trees > TCAP || rnd() > (st.main ? 0.9 : 0.32)) continue;
+      const sp = AV ? pick(AV) : null, hw = w / 2, off = hw - 0.8, gap = sp === 'poplar' ? 9 : 12.5, ht = sp === 'poplar' ? rr(11, 14) : rr(7.5, 9.5); let acc = gap * 0.5, tot = 0; for (let i = 1; i < st.pts.length; i++) tot += Math.hypot(st.pts[i][0] - st.pts[i - 1][0], st.pts[i][1] - st.pts[i - 1][1]);
+      let run = 0; for (let i = 1; i < st.pts.length; i++) { const a = st.pts[i - 1], b = st.pts[i], Ln = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dx = (b[0] - a[0]) / Ln, dz = (b[1] - a[1]) / Ln;
+        for (; acc < Ln; acc += gap) { const s0 = run + acc; if (s0 < 7 || s0 > tot - 7) continue; const px = a[0] + dx * acc, pz = a[1] + dz * acc; if (dens(px, pz, 90) < 3) continue;
+          for (const sd of [-1, 1]) { const x = px - dz * off * sd, z = pz + dx * off * sd; if (carr(x, z)) continue; avTree(x, z, sp, ht * rr(0.9, 1.1)); } }
+        acc -= Ln; run += Ln; } }
+    // candidates beside the streets: a rectangle of free ground squared to the street, on one side of it
+    const sites = []; for (const st of streets) { if (!st.pts || st.pts.length < 2 || st.surf || st.lot) continue; const hw = (st.w || 8) / 2; let acc = rr(6, 30);
+      for (let i = 1; i < st.pts.length; i++) { const a = st.pts[i - 1], b = st.pts[i], Ln = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dx = (b[0] - a[0]) / Ln, dz = (b[1] - a[1]) / Ln;
+        for (; acc < Ln; acc += rr(24, 46)) { const px = a[0] + dx * acc, pz = a[1] + dz * acc; if (Math.hypot(px - lk.x, pz - lk.z) > RMAX * 0.9) continue; const d = dens(px, pz, 90); if (d < 3) continue; sites.push({ x: px, z: pz, dx, dz, hw, d, dirt: !!st.dirt, k: rnd() }); }
+        acc -= Ln; } }
+    sites.sort((p, q) => q.d + q.k * 4 - p.d - p.k * 4); // the busiest places first
+    const nB = BL.length, maxPark = Math.min(Q.hi ? 26 : 10, 2 + Math.round(nB / 45)), maxSq = Math.min(Q.hi ? 9 : 4, 1 + Math.round(nB / 160));
+    const spots = [], farFrom = (x, z, r) => { for (const q of spots) if (Math.hypot(q[0] - x, q[1] - z) < r) return false; return true; };
+    const frame = (cx, cz, ax, az) => (u, v) => [cx + ax * u - az * v, cz + az * u + ax * v];
+    const drop = (type, x, z, ry, sc = 1, o) => { if (Math.hypot(x - lk.x, z - lk.z) > RMAX) return null; const p = addProp(type, x, H(x, z), z, ry, sc, o); made++; return p; };
+    // ---------- car parks: two rows of bays and the way between them, or a single row where there is less room ----------
+    for (const c of sites) { if (full() || stat.parks >= maxPark) break; if (c.dirt && th !== 'africa' && th !== 'arab') continue; if (!farFrom(c.x, c.z, 95)) continue;
+      for (const sd of rnd() < 0.5 ? [-1, 1] : [1, -1]) { const nx = -c.dz * sd, nz = c.dx * sd; let done = false;
+        for (const [nb, D] of c.d >= 7 ? [[ri(7, 10), 17.4], [ri(5, 7), 17.4], [ri(5, 8), 5.6]] : [[ri(4, 6), 5.6]]) { const Ln = nb * 2.6, off = c.hw + 0.5 + D / 2, cx = c.x + nx * off, cz = c.z + nz * off; if (!freeR(cx, cz, c.dx, c.dz, Ln, D, 1.4)) continue;
+          const F = frame(cx, cz, c.dx, c.dz), [ax, az] = F(-Ln / 2, 0), [bx, bz] = F(Ln / 2, 0); patches.push({ pts: [[ax, az], [bx, bz]], w: D, surf: dry ? 'earth' : 'park', walk: false }); takeR(cx, cz, c.dx, c.dz, Ln, D);
+          const rows = D > 10 ? [-(D / 2 - 2.6), D / 2 - 2.6] : [0], fill = rr(0.35, 0.75);
+          for (const v of rows) for (let i = 0; i < nb; i++) { if (rnd() > fill) continue; const [x, z] = F(-Ln / 2 + 1.3 + i * 2.6 + rr(-0.12, 0.12), v + rr(-0.25, 0.25)); drop(pick(dry ? ['pickup_civ', 'sedan', 'hatch', 'van'] : CARS), x, z, Math.atan2(-c.dz, c.dx) + (rnd() < 0.5 ? 0 : Math.PI) + rr(-0.04, 0.04)); }
+          if (!dry) { const [lx, lz] = F(-Ln / 2 - 0.2, D > 10 ? 0 : D / 2 + 0.4); drop('streetlight', lx, lz, rr(0, 6)); if (D > 10) { const [l2x, l2z] = F(Ln / 2 + 0.2, 0); drop('streetlight', l2x, l2z, rr(0, 6)); } }
+          if (rnd() < 0.5) { const [x, z] = F(Ln / 2 + 1.2, D / 2 - 1.2); if (free(x - 1, z - 1, x + 1, z + 1, null, 0.1)) drop('dumpster', x, z, Math.atan2(c.dx, c.dz)); }
+          spots.push([cx, cz]); stat.parks++; done = true; break; }
+        if (done) break; } }
+    // ---------- squares: paving, something in the middle, benches, lamps, trees along two sides ----------
+    for (const c of sites) { if (full() || stat.squares >= maxSq) break; if (c.d < 5 || !farFrom(c.x, c.z, 150)) continue;
+      for (const sd of rnd() < 0.5 ? [-1, 1] : [1, -1]) { const nx = -c.dz * sd, nz = c.dx * sd; let done = false;
+        for (const [Ln, D] of [[rr(30, 38), rr(24, 30)], [rr(24, 28), rr(18, 22)], [rr(17, 20), rr(14, 16)]]) { const off = c.hw + 0.4 + D / 2, cx = c.x + nx * off, cz = c.z + nz * off; if (!freeR(cx, cz, c.dx, c.dz, Ln, D, 1.5)) continue;
+          const F = frame(cx, cz, c.dx, c.dz), [ax, az] = F(-Ln / 2, 0), [bx, bz] = F(Ln / 2, 0), ry0 = Math.atan2(c.dx, c.dz);
+          patches.push({ pts: [[ax, az], [bx, bz]], w: D, surf: dry ? 'earth' : th === 'modern' || th === 'siberia' ? 'pave' : 'cobble', walk: false }); takeR(cx, cz, c.dx, c.dz, Ln, D);
+          drop(dry ? pick(['well', 'well', 'monument']) : pick(Ln > 28 ? ['fountain', 'fountain', 'monument', 'statue', 'bandstand'] : ['fountain', 'statue', 'monument', 'well']), cx, cz, ry0);
+          for (const [u, v, r] of [[-Ln * 0.28, -D * 0.28, 0.8], [Ln * 0.28, -D * 0.28, -0.8], [-Ln * 0.28, D * 0.28, 2.3], [Ln * 0.28, D * 0.28, -2.3]]) if (rnd() < 0.8) { const [x, z] = F(u, v); drop('bench', x, z, ry0 + r); }
+          if (!dry) for (const [u, v] of [[-Ln / 2 + 1, -D / 2 + 1], [Ln / 2 - 1, -D / 2 + 1], [-Ln / 2 + 1, D / 2 - 1], [Ln / 2 - 1, D / 2 - 1]]) { const [x, z] = F(u, v); drop('streetlight', x, z, rr(0, 6)); }
+          { const sp = AV ? pick(AV.filter((q) => q !== 'poplar')) : null; for (const v of [-D / 2 + 1.7, D / 2 - 1.7]) for (let u = -Ln / 2 + 4.5; u <= Ln / 2 - 4.4; u += 7) { if (v < 0 && Math.abs(u) < 3.5) continue; const [x, z] = F(u, v); if (sp) { const h = rr(6, 7.5), wf = rr(0.78, 0.95); addProp('tree_' + sp, x, H(x, z) - 0.1, z, rr(0, 6.28), 1, { sx: h * wf, sy: h, sz: h * wf, tag: 'avenue' }); } else addProp('palm', x, H(x, z) - 0.2, z, rr(0, 6), rr(1, 1.2), { sy: rr(7, 9), tag: 'avenue' }); made++; stat.trees++; } }
+          if (!dry && Ln > 22) { const n = ri(2, 4); for (let i = 0; i < n; i++) { const [x, z] = F(-Ln * 0.3 + i * 3.4, D / 2 - 4.2); drop('cafe_set', x, z, rr(0, 6)); } }
+          if (!dry && rnd() < 0.7) { const [x, z] = F(Ln / 2 - 2.2, -D / 2 + 3.5); drop(pick(['adcolumn', 'phonebox', 'postbox', 'bikerack', 'flagpole']), x, z, ry0); }
+          for (let u = -Ln / 2 + 1.5; u <= Ln / 2 - 1.4; u += 3) { if (Math.abs(u) < 3) continue; const [x, z] = F(u, -D / 2 + 0.45); if (rnd() < 0.55) drop('planter', x, z, ry0); }
+          spots.push([cx, cz]); (info.plazas || (info.plazas = [])).push({ x: cx, z: cz, r: Math.min(Ln, D) * 0.45, kind: 'square', civic: true }); stat.squares++; done = true; break; }
+        if (done) break; } }
+    // ---------- a yard of hard standing before every workshop, warehouse and depot, with what is handled there ----------
+    for (const b of BL) { if (full()) break; if (!b.ind || b.parentB || b.st !== 'intact' || Math.hypot(b.x - lk.x, b.z - lk.z) > RMAX) continue;
+      let best = null; for (let sI = 0; sI < 4; sI++) { const nx = sI === 0 ? 1 : sI === 1 ? -1 : 0, nz = sI === 2 ? 1 : sI === 3 ? -1 : 0, hn = sI < 2 ? b.w / 2 : b.d / 2, fl = sI < 2 ? b.d : b.w, r = nearRoad(RH, b.x + nx * (hn + 1), b.z + nz * (hn + 1), 60), sc = (r ? r.d : 80) + rr(0, 3); if (!best || sc < best.sc) best = { nx, nz, hn, fl, sc, gap: r ? r.d : 14 }; }
+      const D = clamp(best.gap - 0.6, 7, 16), Ln = Math.max(8, best.fl - 1), cx = b.x + best.nx * (best.hn + 0.3 + D / 2), cz = b.z + best.nz * (best.hn + 0.3 + D / 2), ax = -best.nz, az = best.nx;
+      if (!freeR(cx, cz, ax, az, Ln, D, 1.5)) continue; const F = frame(cx, cz, ax, az), [px, pz] = F(-Ln / 2, 0), [qx, qz] = F(Ln / 2, 0);
+      patches.push({ pts: [[px, pz], [qx, qz]], w: D, surf: dry ? 'earth' : 'pave', walk: false }); takeR(cx, cz, ax, az, Ln, D); stat.yards++;
+      const things = ['pallets', 'pallets', 'crates', 'barrels', 'cable_drum', 'pipes', 'forklift', 'container', 'skip', 'tyres', 'dumpster']; let n = ri(3, 6);
+      for (let i = 0; i < n; i++) { const t = pick(things), big = t === 'container', [x, z] = F(rr(-0.42, 0.42) * Ln, rr(-0.38, 0.38) * D); if (props(x - (big ? 3.4 : 1.6), z - (big ? 3.4 : 1.6), x + (big ? 3.4 : 1.6), z + (big ? 3.4 : 1.6)) || hitBox(BH, x - 2, z - 2, x + 2, z + 2, null)) continue; drop(t, x, z, Math.atan2(ax, az) + (big ? 0 : rr(0, 6))); }
+      if (rnd() < 0.5) { const [x, z] = F(rr(-0.3, 0.3) * Ln, 0); if (!props(x - 4, z - 4, x + 4, z + 4)) drop(pick(['truck_civ', 'van', 'pickup_civ']), x, z, Math.atan2(ax, az) + rr(-0.3, 0.3)); } }
+    info.civic = Object.assign(stat, { made: made - n0, sites: sites.length });
+    return made - n0;
+  };
   const land = () => {
     const LCAP = Q.ultra ? 5000 : Q.hi ? 3700 : Q.level === 'media' ? 1600 : 420, n0 = made, full = () => made - n0 > LCAP;
     const wood = (x, z) => (FOREST.at ? FOREST.at(x, z) : 0), euro = th === 'euro' || th === 'modern', kill = new Set(), wires = info.wires = [];
@@ -449,7 +525,11 @@ export function dressTown(info, M) {
     if (kill.size) dropProps(kill);
     info.land = Object.assign(stats, { made: made - n0, clear: T.CL.length / 4, more: moreN });
   };
+  { const keep = RNG.f; RNG.f = mulberry32(((M.seed | 0) * 6151 + 977) | 0); try { civic(); } catch (e) { console.error('civic', e); } RNG.f = keep; } /* its own dice: the rest of the map falls as it fell */
   try { land(); } catch (e) { console.error('land', e); }
+  // every patch of laid ground, so that no grass is grown through it
+  { const PR = T.PR = new Map(); for (const p of patches) { if (!p.pts || p.pts.length < 2) continue; for (let i = 1; i < p.pts.length; i++) { const a = p.pts[i - 1], b = p.pts[i], Ln = Math.hypot(b[0] - a[0], b[1] - a[1]); if (Ln < 0.3) continue; const r = { cx: (a[0] + b[0]) / 2, cz: (a[1] + b[1]) / 2, ax: (b[0] - a[0]) / Ln, az: (b[1] - a[1]) / Ln, hl: Ln / 2, hw: (p.w || 2) / 2 }, ex = Math.abs(r.ax) * r.hl + Math.abs(r.az) * r.hw, ez = Math.abs(r.az) * r.hl + Math.abs(r.ax) * r.hw;
+        for (let cx = Math.floor((r.cx - ex) / PC); cx <= Math.floor((r.cx + ex) / PC); cx++) for (let cz = Math.floor((r.cz - ez) / PC); cz <= Math.floor((r.cz + ez) / PC); cz++) { const k = rkey(cx, cz); let q = PR.get(k); if (!q) PR.set(k, (q = [])); q.push(r); } } } }
   return { made, lanes: streets.filter((s) => s.lot).length, patches: patches.length, smokes: smokes.length, land: info.land || null };
 }
 // Last of all: nothing that grows stands inside a house or on a road, and nothing that was dropped in a field lies across one.
@@ -463,9 +543,11 @@ export function tidyWorld(info) {
   let bx = 0, bz = 0, bm = 0, bself = null, bhit = false; const ROOMY = (bb) => { if (bhit || bb.k !== 'p' || bb.dead || bb.ref === bself) return; const q = bb.ref.t; if (q.flora || q.veg || q.roofKind !== undefined || bb.ref.parent || q.size[1] * bb.ref.sy < 1.8 || bb.x1 - bb.x0 < 2.4 || bb.z1 - bb.z0 < 2.4 || OPEN.has(q.name)) return; if (bb.x1 - bb.x0 > 30 || bb.z1 - bb.z0 > 30) return; const r = bb.ref, dx = bx - r.x, dz = bz - r.z, c = Math.cos(r.ry), s = Math.sin(r.ry); if (Math.abs(c * dx - s * dz) < q.size[0] * r.sx / 2 + bm && Math.abs(s * dx + c * dz) < q.size[2] * r.sz / 2 + bm) bhit = true; }; // measured in the thing's own frame: a cabin set askew does not clear the trees at the corners of its shadow
   const inBuilt = (x, z, m, self) => { bx = x; bz = z; bm = m; bself = self; bhit = false; W.grid.query(x - m, z - m, x + m, z + m, ROOMY); return bhit; };
   for (const p of L.PROPS) { if (p.parent || p.st >= 2) continue; const t = p.t, grow = t.flora || t.veg;
+    if (W.onDeck && p.tag !== 'bridge' && W.onDeck(p.x, p.z)) { kill.add(p); continue; } // nothing but the bridge itself stands on a bridge
     if (grow) { const hedge = t.name === 'hedge', shrub = hedge || t.name === 'bush', m = shrub ? 0.35 : t.name === 'cypress' ? 1.0 : 2.3, rm = shrub ? 0.15 : 0.9; // a tree needs room for its crown: not against a wall, not at the very edge of the carriageway
       const pts = hedge ? [[p.x + Math.cos(p.ry) * 3.6 * p.sx, p.z - Math.sin(p.ry) * 3.6 * p.sx], [p.x, p.z], [p.x - Math.cos(p.ry) * 3.6 * p.sx, p.z + Math.sin(p.ry) * 3.6 * p.sx]] : [[p.x, p.z]];
-      for (const [x, z] of pts) if (hitBox(BH, x - m, z - m, x + m, z + m, null) || (nearRoad(RH, x, z, 16) && NR.d < rm) || inBuilt(x, z, shrub ? 0.1 : 0.7, p)) { kill.add(p); break; } }
+      const av = p.tag === 'avenue'; // a tree planted in the pavement of an avenue stands where it was meant to
+      for (const [x, z] of pts) if (hitBox(BH, x - m, z - m, x + m, z + m, null) || (!av && nearRoad(RH, x, z, 16) && NR.d < rm) || inBuilt(x, z, shrub ? 0.1 : 0.7, p)) { kill.add(p); break; } }
     else if (LOOSE.has(t.name)) { const hb = hitBox(BH, p.x - 0.3, p.z - 0.3, p.x + 0.3, p.z + 0.3, null); if ((hb && p.y < hb.y1 - 1.5) || (nearRoad(RH, p.x, p.z, 16) && NR.d < -0.3)) kill.add(p); } }
   // under a pitched roof there is no terrace: whatever was set on the flat top (a stair head, panels, a tank) goes
   for (const b of L.BLD) { const R = b.roof; if (!R || !R.some((p) => p.t.roofKind !== undefined)) continue; for (const p of R) if (p.t.roofKind === undefined && p.t.name !== 'chimney_s' && p.tag !== 'onroof' && p.y > b.y + b.h - 0.3) kill.add(p); }

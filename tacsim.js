@@ -44,7 +44,7 @@ G.setSize(W, H);
     sup: { name: 'Rifornimenti', nick: 'Mulo', cat: 'LOG', cost: 50, hp: 6, armor: 0, kind: 'veh', speed: 8, road: 24, vis: 1200, ht: 2.8, stealth: 1, stock: 500,
       txt: 'Da fermo ripara e rifornisce di munizioni chi gli sta accanto. Si ricarica al punto d\'ingresso.', w: [] },
     med: { name: 'Sanitari', nick: 'Sanitari', cat: 'LOG', cost: 45, hp: 6, armor: 1, kind: 'veh', speed: 10, road: 18, vis: 1200, ht: 2.5, stealth: 1, med: true,
-      txt: 'Da fermo manda i barellieri a raccogliere i feriti nei dintorni, li cura e li rimanda alla loro squadra.', w: [] },
+      txt: 'Da fermo manda i barellieri a raccogliere i feriti nei dintorni, li cura e li rimanda alla loro squadra. Con il rifornimento automatico va da solo dove ci sono feriti.', w: [] },
     inf: { name: 'Fucilieri', nick: 'Fucilieri', cat: 'FAN', cost: 40, hp: 10, armor: 0, kind: 'inf', speed: 2, vis: 1600, ht: 1.6, stealth: .5,
       txt: 'Forti in boschi e paesi. Scavano trincee, assaltano gli edifici, soccorrono i feriti. Su strada viaggiano in camion.',
       w: [wp('Fucili', 'mg', { r: 500, cd: .45, acc: .4, dmg: .28, sup: 3, softOnly: true, spd: 900 }),
@@ -97,6 +97,8 @@ G.setSize(W, H);
       txt: 'Mezzo corazzato del genio con la lama: passa sulle macerie e le spinge via, riaprendo strade e passaggi ai mezzi. Da solo sgombera ciò che ha attorno e le strade bloccate vicine; con «Sgombera qui» libera un\'area.', w: [mg(600)] },
     dig: { name: 'Escavatore', nick: 'Talpa', cat: 'LOG', cost: 55, hp: 7, armor: 0, kind: 'veh', speed: 8, road: 15, vis: 1200, ht: 3.2, stealth: 1, digger: true,
       txt: 'Scava trincee profonde lungo il tracciato che disegni (fino a 400 m) e costruisce bunker fortificati. In trincea la fanteria è molto più protetta; il bunker tiene il caposaldo, custodisce i rifornimenti e si può presidiare.', w: [] },
+    brg: { name: 'Pontieri', nick: 'Ponte', cat: 'LOG', cost: 75, hp: 8, armor: 0, kind: 'veh', speed: 8, road: 15, vis: 1200, ht: 3.5, stealth: 1, bridger: true, pont: 260,
+      txt: 'Autocarro dei pontieri con gli elementi galleggianti. Con «Getta ponte» va alla riva e in uno o due minuti monta un ponte militare sull\'acqua, fino a 220 m: ci passano fanti e mezzi. Scavalca anche la campata caduta di un ponte. Il ponte militare si può distruggere; camion e depositi ridanno il materiale.', w: [] },
     dep: { name: 'Deposito munizioni', nick: 'Deposito', cat: 'LOG', cost: 0, hp: 14, armor: 0, kind: 'veh', speed: 0, road: 0, vis: 1500, ht: 3, stealth: 1, depot: true, stock: 3000,
       txt: 'Munizioni e ricambi nelle retrovie: i camion dei rifornimenti ci tornano da soli a riempirsi e chi gli sta accanto si rifornisce. Se colpito salta in aria. Due per partita, solo nelle tue retrovie.', w: [] },
     // ---- altre pedine ----
@@ -144,11 +146,11 @@ G.setSize(W, H);
   const SENS = { cmd: [1400, 1, .8], sup: [800, 0, .9], med: [800, 0, .85], inf: [1200, 0, .35], at: [1500, 1, .3], rec: [2600, 1, .5], ifv: [1300, 1, .85],
     tank: [1400, 1, .9], heavy: [1500, 1, 1], mort: [900, 0, .8], how: [900, 0, 1], mlrs: [900, 0, 1], aa: [1300, 1, .95], heli: [2400, 1, 1], jet: [0, 0, 1],
     snp: [1600, 1, .2], mpd: [1200, 0, .35], apc: [1100, 1, .8], lt: [1400, 1, .8], atv: [2300, 1, .85], rad: [700, 0, 1], cram: [1000, 1, .95], sam: [900, 0, 1], abm: [800, 0, 1],
-    tbm: [700, 0, 1], cru: [700, 0, 1], irbm: [700, 0, 1.1], eng: [900, 0, 1], dig: [700, 0, 1], dep: [600, 0, 1.2], mnl: [700, 0, 1], obs: [700, 0, 1], mcl: [900, 0, 1], tos: [900, 0, 1] };
+    tbm: [700, 0, 1], cru: [700, 0, 1], irbm: [700, 0, 1.1], eng: [900, 0, 1], dig: [700, 0, 1], brg: [700, 0, 1], dep: [600, 0, 1.2], mnl: [700, 0, 1], obs: [700, 0, 1], mcl: [900, 0, 1], tos: [900, 0, 1] };
   // Serbatoio: quanta strada fa ogni mezzo con un pieno (m; fuori strada consuma il 40% in più). Autonomie accorciate per il gioco:
   // dal vero sono centinaia di chilometri. Gli elicotteri contano i secondi di volo.
   const FUEL = { cmd: 22, sup: 30, med: 24, rec: 32, ifv: 18, tank: 14, heavy: 12, mort: 20, how: 16, mlrs: 18, aa: 18, apc: 26, lt: 18, atv: 24, rad: 26, cram: 22, sam: 26, abm: 24,
-    tbm: 22, cru: 22, irbm: 16, eng: 14, dig: 20, mnl: 22, obs: 24, mcl: 12, tos: 12 };
+    tbm: 22, cru: 22, irbm: 16, eng: 14, dig: 20, brg: 22, mnl: 22, obs: 24, mcl: 12, tos: 12 };
   for (const k in FUEL) G.UNITS[k].fuel = FUEL[k] * 1000; G.UNITS.heli.fuel = 420;
   // Munizioni a bordo: chi salta in aria quando viene distrutto (la torretta vola via), chi brucia, chi porta carburante.
   for (const k of ['tank', 'heavy', 'lt', 'ifv', 'how', 'mlrs', 'tos', 'tbm', 'cru', 'irbm', 'atv', 'aa', 'cram', 'mort', 'sam', 'abm', 'mnl']) G.UNITS[k].mag = true;
@@ -174,8 +176,8 @@ G.setSize(W, H);
   // messa nello schieramento ne consuma il costo, fino a G.DECK_PTS. In battaglia le pedine si chiamano poi con i punti di rinforzo.
   G.DECK_PTS = 16000;
   G.DECK_MAX = { cmd: 10, sup: 16, med: 8, inf: 40, at: 20, rec: 16, ifv: 28, tank: 30, heavy: 18, mort: 12, how: 16, mlrs: 10, aa: 12, heli: 18, snp: 12, mpd: 12, apc: 28, lt: 16, atv: 12,
-    rad: 3, cram: 5, sam: 4, abm: 2, tbm: 4, cru: 4, irbm: 1, eng: 4, dig: 4, dep: 2, mnl: 4, obs: 4, mcl: 4, tos: 5 };
-  const BASE = { cmd: 8, sup: 10, med: 5, rec: 8, eng: 2, dig: 3, dep: 2 };
+    rad: 3, cram: 5, sam: 4, abm: 2, tbm: 4, cru: 4, irbm: 1, eng: 4, dig: 4, brg: 4, dep: 2, mnl: 4, obs: 4, mcl: 4, tos: 5 };
+  const BASE = { cmd: 8, sup: 10, med: 5, rec: 8, eng: 2, dig: 3, brg: 2, dep: 2 };
   const TPL = {
     cor: Object.assign({}, BASE, { inf: 14, at: 6, ifv: 16, tank: 18, heavy: 14, mort: 4, how: 8, mlrs: 2, aa: 6, heli: 3, mpd: 2, rad: 1, cram: 2, sam: 1, abm: 1, tbm: 1, cru: 1, mcl: 3, mnl: 1, obs: 1 }),
     mec: Object.assign({}, BASE, { inf: 26, at: 10, snp: 4, mpd: 4, ifv: 22, tank: 10, heavy: 4, atv: 4, mort: 8, how: 6, mlrs: 4, aa: 8, heli: 4, rad: 2, cram: 3, sam: 2, abm: 1, tbm: 2, cru: 2, irbm: 1, mcl: 2, mnl: 2, obs: 2 }),
@@ -229,13 +231,13 @@ G.setSize(W, H);
         snp: ['Tiratori scelti', 'Tiratori'], mpd: ['Missili spalla', 'Stinger'], apc: ['Trasporto truppe', 'Stryker'], lt: ['Carro leggero', 'M10 Booker'], atv: ['Cacciacarri', 'M1134 TOW'],
         rad: ['Radar controbatteria', 'AN/TPQ-53'], cram: ['Difesa ravvicinata', 'Skynex'], sam: ['Missili contraerei', 'IRIS-T SLM'], abm: ['Difesa antimissile', 'Patriot PAC-3'],
         tbm: ['Missile balistico', 'HIMARS PrSM'], cru: ['Missile da crociera', 'Typhon Tomahawk'], irbm: ['Missile strategico', 'Dark Eagle'],
-        eng: ['Genio sgombero', 'M9 ACE'], dig: ['Escavatore', 'HMEE'], dep: ['Deposito munizioni', 'Deposito'],
+        eng: ['Genio sgombero', 'M9 ACE'], dig: ['Escavatore', 'HMEE'], brg: ['Pontieri', 'M1977 CBT'], dep: ['Deposito munizioni', 'Deposito'],
         mnl: ['Posamine', 'M136 Volcano'], obs: ['Genio ostacoli', 'HEMTT genio'], mcl: ['Sminatore', 'M1150 ABV'] },
       ph: { cmd: [4.86, 2.69, 2.68, 64, 35], sup: [10.2, 2.44, 3.2, 88, 30], med: [4.86, 2.69, 2.5, 64, 35], rec: [5.71, 2.55, 1.79, 112, 45], ifv: [6.55, 3.28, 2.98, 61, 40],
         tank: [7.72, 3.75, 3.0, 68, 45], heavy: [7.93, 3.66, 2.44, 67, 40], mort: [4.86, 2.69, 2.2, 64, 35], how: [7.87, 3.58, 3.46, 60, 40], mlrs: [6.85, 2.97, 2.59, 64, 38],
         aa: [6.85, 3.27, 3.29, 65, 40], heli: [14.97, 14.63, 3.87, 180, 180], jet: [16.26, 17.53, 4.47, 560, 560],
         apc: [6.95, 2.72, 2.64, 97, 50], lt: [8.1, 3.7, 2.9, 64, 40], atv: [6.95, 2.72, 3.1, 97, 50], rad: [10.2, 2.5, 3.6, 88, 30], cram: [6.95, 2.72, 3.5, 97, 50], sam: [10.2, 2.5, 3.6, 88, 30],
-        abm: [12.0, 2.6, 3.5, 88, 30], tbm: [7.0, 2.4, 3.2, 85, 35], cru: [12.5, 2.6, 3.4, 85, 30], irbm: [18.0, 3.0, 3.9, 70, 25], eng: [6.25, 3.2, 2.7, 48, 30], dig: [6.0, 2.5, 3.4, 90, 30],
+        abm: [12.0, 2.6, 3.5, 88, 30], tbm: [7.0, 2.4, 3.2, 85, 35], cru: [12.5, 2.6, 3.4, 85, 30], irbm: [18.0, 3.0, 3.9, 70, 25], eng: [6.25, 3.2, 2.7, 48, 30], dig: [6.0, 2.5, 3.4, 90, 30], brg: [10.2, 2.5, 3.6, 88, 30],
         mnl: [10.2, 2.5, 3.2, 88, 30], obs: [10.2, 2.5, 3.3, 88, 30], mcl: [12.0, 3.66, 2.9, 67, 35] },
       wo: { at: [{ r: 2000, spd: 160 }], tank: [{ spd: 1750 }], heavy: [{ spd: 1555 }], mlrs: [{ burst: 3 }], heli: [{ spd: 425 }, { spd: 805 }],
         apc: [{ n: 'Mitragliatrice pesante', r: 1100, dmg: .28, ap: .4, aaR: 1300 }], atv: [{ r: 3750, spd: 280 }], cru: [{ ammo: 4 }], irbm: [{ blast: 130, ap: 10, dmg: 10 }] } },
@@ -246,13 +248,13 @@ G.setSize(W, H);
         snp: ['Tiratori scelti', 'Tiratori'], mpd: ['Missili spalla', 'Verba'], apc: ['Trasporto truppe', 'BTR-82A'], lt: ['Carro leggero', 'Sprut-SDM1'], atv: ['Cacciacarri', 'Khrizantema-S'],
         rad: ['Radar controbatteria', 'Zoopark-1M'], cram: ['Difesa ravvicinata', 'Pantsir-S1'], sam: ['Missili contraerei', 'Buk-M3'], abm: ['Difesa antimissile', 'S-400'],
         tbm: ['Missile balistico', 'Iskander-M'], cru: ['Missile da crociera', 'Iskander-K'], irbm: ['Missile strategico', 'Oreshnik'],
-        eng: ['Genio sgombero', 'IMR-3M'], dig: ['Escavatore', 'MDK-3'], dep: ['Deposito munizioni', 'Deposito'],
+        eng: ['Genio sgombero', 'IMR-3M'], dig: ['Escavatore', 'MDK-3'], brg: ['Pontieri', 'PMP su KrAZ'], dep: ['Deposito munizioni', 'Deposito'],
         mnl: ['Posamine', 'GMZ-3'], obs: ['Genio ostacoli', 'Ural genio'], mcl: ['Sminatore', 'BMR-3MA'], tos: ['Lanciafiamme pesante', 'TOS-1A'] },
       ph: { cmd: [6.74, 2.94, 2.07, 65, 40], sup: [7.37, 2.5, 3.0, 85, 30], med: [6.45, 2.86, 1.87, 61, 38], rec: [5.75, 2.35, 2.31, 95, 40], ifv: [7.14, 3.2, 2.4, 70, 45],
         tank: [6.86, 3.59, 2.23, 60, 40], heavy: [6.86, 3.78, 2.22, 60, 42], mort: [6.02, 2.63, 2.3, 60, 38], how: [7.15, 3.38, 2.99, 60, 35], mlrs: [7.35, 2.4, 3.09, 75, 30],
         aa: [7.93, 3.24, 3.36, 65, 40], heli: [13.53, 14.5, 4.93, 180, 180], jet: [15.53, 14.36, 4.8, 750, 750],
         apc: [7.65, 2.9, 2.8, 80, 45], lt: [7.1, 3.15, 3.05, 70, 45], atv: [7.1, 3.15, 2.8, 70, 45], rad: [8.6, 2.5, 3.6, 70, 30], cram: [8.6, 2.5, 4.0, 80, 35], sam: [9.5, 3.25, 3.8, 65, 35],
-        abm: [13.0, 3.0, 3.8, 60, 25], tbm: [13.1, 3.1, 3.3, 70, 40], cru: [13.1, 3.1, 3.3, 70, 40], irbm: [22.0, 3.4, 4.0, 60, 25], eng: [9.3, 3.5, 3.0, 60, 35], dig: [8.0, 3.2, 3.9, 60, 30],
+        abm: [13.0, 3.0, 3.8, 60, 25], tbm: [13.1, 3.1, 3.3, 70, 40], cru: [13.1, 3.1, 3.3, 70, 40], irbm: [22.0, 3.4, 4.0, 60, 25], eng: [9.3, 3.5, 3.0, 60, 35], brg: [9.2, 2.75, 3.5, 70, 30], dig: [8.0, 3.2, 3.9, 60, 30],
         mnl: [8.6, 3.25, 2.7, 60, 35], obs: [7.4, 2.5, 3.1, 75, 30], mcl: [9.9, 3.8, 2.9, 60, 35], tos: [9.5, 3.6, 2.22, 60, 38] },
       wo: { at: [{ r: 2500, spd: 280, guide: true }], tank: [{ spd: 1700 }], heavy: [{ spd: 1700 }], mlrs: [{ burst: .5 }], heli: [{ spd: 600, guide: true }, { spd: 960, r: 2000 }],
         atv: [{ r: 6000, spd: 400 }], cram: [{ aaR: 4000 }], irbm: [{ mirv: 6, sub: 6, blast: 38, dmg: 4, ap: 6, pen: 3 }] } },
@@ -263,13 +265,13 @@ G.setSize(W, H);
         snp: ['Tiratori scelti', 'Tiratori'], mpd: ['Missili spalla', 'QW-2'], apc: ['Trasporto truppe', 'ZBL-08'], lt: ['Carro leggero', 'ZTQ-15'], atv: ['Cacciacarri', 'AFT-10'],
         rad: ['Radar controbatteria', 'SLC-2'], cram: ['Difesa ravvicinata', 'LD-2000'], sam: ['Missili contraerei', 'HQ-16'], abm: ['Difesa antimissile', 'HQ-9B'],
         tbm: ['Missile balistico', 'DF-12'], cru: ['Missile da crociera', 'CJ-10'], irbm: ['Missile strategico', 'DF-17'],
-        eng: ['Genio sgombero', 'Genio EPL'], dig: ['Escavatore', 'Scavo EPL'], dep: ['Deposito munizioni', 'Deposito'],
+        eng: ['Genio sgombero', 'Genio EPL'], dig: ['Escavatore', 'Scavo EPL'], brg: ['Pontieri', 'Ponte a nastro EPL'], dep: ['Deposito munizioni', 'Deposito'],
         mnl: ['Posamine', 'Posamine EPL'], obs: ['Genio ostacoli', 'Ostacoli EPL'], mcl: ['Sminatore', 'GSL-130'] },
       ph: { cmd: [6.63, 3.06, 1.88, 66, 40], sup: [9.2, 2.5, 3.1, 85, 30], med: [6.63, 3.06, 2.3, 66, 40], rec: [4.7, 2.1, 1.97, 115, 45], ifv: [7.2, 3.2, 2.5, 70, 42],
         tank: [6.33, 3.45, 2.3, 65, 40], heavy: [7.3, 3.7, 2.35, 76, 50], mort: [6.7, 2.8, 2.9, 85, 40], how: [7.5, 3.38, 3.55, 60, 38], mlrs: [12.0, 3.0, 3.0, 60, 28],
         aa: [6.7, 3.2, 3.4, 55, 35], heli: [14.15, 13.0, 3.85, 180, 180], jet: [21.0, 12.8, 6.22, 900, 900],
         apc: [8.0, 3.0, 2.6, 100, 45], lt: [9.2, 3.3, 2.5, 70, 45], atv: [8.0, 3.0, 3.1, 100, 45], rad: [9.2, 2.5, 3.6, 85, 30], cram: [12.0, 3.0, 3.6, 85, 30], sam: [11.0, 2.8, 3.6, 80, 30],
-        abm: [13.0, 3.0, 3.8, 70, 25], tbm: [12.0, 3.0, 3.3, 70, 35], cru: [12.0, 3.0, 3.4, 70, 35], irbm: [16.0, 3.0, 3.8, 60, 25], eng: [9.0, 3.4, 3.0, 55, 30], dig: [7.5, 3.0, 3.6, 60, 30],
+        abm: [13.0, 3.0, 3.8, 70, 25], tbm: [12.0, 3.0, 3.3, 70, 35], cru: [12.0, 3.0, 3.4, 70, 35], irbm: [16.0, 3.0, 3.8, 60, 25], eng: [9.0, 3.4, 3.0, 55, 30], brg: [9.5, 2.6, 3.5, 75, 30], dig: [7.5, 3.0, 3.6, 60, 30],
         mnl: [9.0, 2.8, 3.0, 75, 30], obs: [9.0, 2.5, 3.2, 80, 30], mcl: [9.6, 3.4, 2.9, 60, 35] },
       wo: { at: [{ r: 2200, spd: 190 }], tank: [{ spd: 1740 }], heavy: [{ spd: 1780 }], mlrs: [{ burst: 3 }], heli: [{ spd: 340 }, { spd: 800 }],
         atv: [{ r: 5000, spd: 300, guide: false }], irbm: [{ blast: 135, ap: 9.5, dmg: 9.5 }] } }
@@ -566,7 +568,7 @@ G.setSize(W, H);
       lastHit: -99, lastFire: -99, still: 9, spotted: false, ghost: null, stock: d.stock || 0, alive: true, mv: false,
       kills: 0, fire: null, engaged: false, led: false, ai: null, inb: null, tr: null, dig: null, cq: null, busy: 0, smk: -99,
       iam: d.icpt ? d.icpt.iam || 0 : 0, icd: 0, cb: false, manT: -99,
-      fuel: d.fuel || 0, dry: false, imm: false, optk: false, gunk: false, ret: null, mst: d.miner || 0, lay: d.layer || 0, ck: -1
+      fuel: d.fuel || 0, dry: false, imm: false, optk: false, gunk: false, ret: null, mst: d.miner || 0, lay: d.layer || 0, pont: d.pont || 0, ck: -1
     };
     S.units.push(u);
     return u;
@@ -751,6 +753,47 @@ G.setSize(W, H);
     const wk = { id: S.nextId++, k: 'bk', side: u.side, x, y, prog: 0, need: 50 }; S.works.push(wk); u.job = wk;
     S.ev.push({ k: 'work', wk }); return '';
   };
+  // Ponte militare. Il punto toccato sta sull'acqua (o a pochi metri): si cerca la traversata più corta che passa di lì, da terra a terra.
+  // Se cade nel vuoto lasciato dalla campata di un ponte, la scavalca alla quota dell'impalcato.
+  G.bridgeSite = function (S, x, y, maxL = 230) {
+    const M = S.map, wat = (px, py) => px < 6 || py < 6 || px > W - 6 || py > H - 6 ? 2 : M.terr[M.idx(px, py)] === 3 ? 1 : 0;
+    let cx = x, cy = y; if (wat(x, y) !== 1) { let bd = 1e9; for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) { const px = x + dx * C, py = y + dy * C; if (wat(px, py) === 1) { const d = dx * dx + dy * dy; if (d < bd) { bd = d; const c = M.center(M.idx(px, py)); cx = c.x; cy = c.y; } } } if (bd > 1e8) return null; }
+    const firm = (px, py) => { const t = M.terr[M.idx(px, py)]; return t !== 3 && t !== 6 && t !== 7; }; let best = null;
+    for (let i = 0; i < 18; i++) { const a = i * Math.PI / 18, dx = Math.cos(a), dy = Math.sin(a); let t0 = 0, t1 = 0, w0, w1;
+      while (t0 < maxL && (w0 = wat(cx - dx * (t0 + 2), cy - dy * (t0 + 2))) === 1) t0 += 2; while (t1 < maxL && (w1 = wat(cx + dx * (t1 + 2), cy + dy * (t1 + 2))) === 1) t1 += 2;
+      const L = t0 + t1 + 4; if (w0 || w1 || L > maxL) continue; const ax = cx - dx * (t0 + 2), ay = cy - dy * (t0 + 2), bx = cx + dx * (t1 + 2), by = cy + dy * (t1 + 2);
+      if (!firm(ax, ay) || !firm(bx, by) || !firm(ax - dx * 8, ay - dy * 8) || !firm(bx + dx * 8, by + dy * 8)) continue;
+      // una traversata vera: l'acqua c'è anche una quindicina di metri più in qua e più in là. Una corda che taglia una rientranza della riva non è un ponte
+      let okw = true; for (const o of [-15, 15]) { let w = 0, n = 0; for (let t = 4; t < L - 3; t += 4) { n++; if (wat(ax + dx * t - dy * o, ay + dy * t + dx * o) === 1) w++; } if (n && w < n * 0.6) okw = false; }
+      if (!okw) continue;
+      // tra i due tronconi di un ponte rotto si posa una passerella d'assalto, se il vuoto è di una campata (fino a 42 m); un ponte galleggiante non si appoggia a un troncone
+      const ka = M.idx(ax - dx * 3, ay - dy * 3), kb = M.idx(bx + dx * 3, by + dy * 3), ta = M.terr[ka], tb = M.terr[kb]; let over = null;
+      if (ta === 5 || tb === 5) { const ia = M.brAx ? M.brAx[ka] : 0, ib = M.brAx ? M.brAx[kb] : 0; if (!(ta === 5 && tb === 5 && ia && ia === ib && !M.brs[ia - 1].mil && L <= 42)) continue; over = M.brs[ia - 1]; }
+      if (!best || L < best.L) best = { ax, ay, bx, by, L, dx, dy, over }; }
+    return best; };
+  G.orderBridge = function (S, u, x, y) {
+    if (!u || !u.alive || !u.d.bridger) return 'Serve il mezzo dei pontieri';
+    const M = S.map, s = G.bridgeSite(S, x, y); if (!s) return 'Qui non c\'è acqua da passare, oppure è troppo larga (massimo 220 m)';
+    if (u.pont < s.L) return `Materiale da ponte insufficiente: servono ${Math.round(s.L)} m, ne restano ${Math.round(u.pont)} (camion e depositi lo ridanno)`;
+    for (const w of S.works) if (w.k === 'br' && !w.done && Math.hypot((w.ax + w.bx) / 2 - (s.ax + s.bx) / 2, (w.ay + w.by) / 2 - (s.ay + s.by) / 2) < 40) return 'Qui si sta già gettando un ponte';
+    // da quale riva: quella a cui il mezzo può arrivare
+    const k = G.pk(u), cp = M.comp[k], cu = cp[M.near(u.x, u.y, k)], na = M.near(s.ax - s.dx * 14, s.ay - s.dy * 14, k), nb = M.near(s.bx + s.dx * 14, s.by + s.dy * 14, k), ra = cp[na] === cu, rb = cp[nb] === cu;
+    if (!ra && !rb) return 'Il mezzo non può arrivare a nessuna delle due rive';
+    const fromB = rb && (!ra || Math.hypot(u.x - s.bx, u.y - s.by) < Math.hypot(u.x - s.ax, u.y - s.ay));
+    if (fromB) { [s.ax, s.bx] = [s.bx, s.ax]; [s.ay, s.by] = [s.by, s.ay]; s.dx = -s.dx; s.dy = -s.dy; }
+    const c = M.center(fromB ? nb : na);
+    G.order(S, [u], 'move', c.x, c.y);
+    const wk = { id: S.nextId++, k: 'br', side: u.side, ax: s.ax, ay: s.ay, bx: s.bx, by: s.by, dx: s.dx, dy: s.dy, L: s.L, x: c.x, y: c.y, prog: 0, need: Math.max(35, s.L * 0.55), over: s.over, on: false, n: s.over ? 1 : Math.max(2, Math.round((s.L + 8) / 6.8)) };
+    S.works.push(wk); u.job = wk; S.ev.push({ k: 'work', wk }); return '';
+  };
+  // Un ponte in più sulla carta: le celle d'acqua sotto diventano passaggio, le rive sono unite. Vale per i ponti militari.
+  G.addBridge = function (S, ax, ay, bx, by, o = {}) {
+    const M = S.map; if (!M.brs) { M.brs = []; M.brAx = new Uint8Array(M.terr.length); } if (M.brs.length >= 250) return null;
+    const L = Math.hypot(bx - ax, by - ay) || 1, id = M.brs.length + 1, b = { x: (ax + bx) / 2, y: (ay + by) / 2, dx: (bx - ax) / L, dy: (by - ay) / L, L, n: o.n || 1, lv: o.lv ?? 1.1, li: o.li ?? 2.2, ref: o.ref || null, down: [], mil: true, side: o.side };
+    M.brs.push(b); let nc = 0; const n = Math.max(2, Math.ceil(L / 4));
+    for (let i = 0; i <= n; i++) { const px = ax + (bx - ax) * i / n, py = ay + (by - ay) * i / n; for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) { const qx = px + ox * C, qy = py + oy * C; if (qx < 1 || qy < 1 || qx > W - 1 || qy > H - 1) continue; const k = M.idx(qx, qy), c = M.center(k), t = (c.x - b.x) * b.dx + (c.y - b.y) * b.dy, sd = Math.abs((c.y - b.y) * b.dx - (c.x - b.x) * b.dy);
+        if (Math.abs(t) > L / 2 + 1 || sd > 7.6 || M.terr[k] !== 3) continue; M.terr[k] = 5; M.oh[k] = 0; M.brAx[k] = id; nc++; } }
+    S.lv = (S.lv || 0) + 1; if (M.recomp) M.recomp(); S.compDirty = false; S.compT = S.t; b.cells = nc; return b; };
   G.orderClear = function (S, u, x, y) {
     if (!u || !u.alive || !u.d.clr) return 'Serve il genio sgombero';
     G.order(S, [u], 'move', x, y); u.clr = { x, y, r: 60 }; return '';
@@ -1111,6 +1154,18 @@ G.setSize(W, H);
     if (b.out && b.t >= b.out) { u.brn = null; u.hp = Math.max(.5, u.hp - .8); S.ev.push({ k: 'fireout', u }); return; }
     if (b.t >= b.dur) kill(S, u, b.src && b.src.alive !== undefined ? b.src : null, true);
   }
+  // Sul ponte si sta sulla carreggiata: chi è finito di lato (una pedina messa lì, un fante che taglia) rientra, un passo alla volta.
+  function onBridge(M, u, dt) { const bi = M.brAx[M.idx(u.x, u.y)]; if (!bi) return; const b = M.brs[bi - 1], rx = u.x - b.x, ry = u.y - b.y, t = rx * b.dx + ry * b.dy; let s = ry * b.dx - rx * b.dy;
+    const m = u.d.kind === 'veh' || u.mnt ? b.lv : b.li, hard = b.li + 0.6; if (Math.abs(s) <= m) return;
+    s = Math.sign(s) * (Math.abs(s) > hard ? hard : Math.max(m, Math.abs(s) - Math.max(0.4, 9 * dt))); u.x = b.x + b.dx * t - b.dy * s; u.y = b.y + b.dy * t + b.dx * s; } // oltre il parapetto non ci sta nessuno nemmeno per un istante: subito sul marciapiede, poi verso la carreggiata
+  // Una campata che cade: le celle sotto tornano acqua, chi c'era sopra va giù con lei, le rive non sono più unite da lì.
+  G.cutBridge = function (S, ref, span) { const M = S.map; if (!M.brs) return 0; const bi = M.brs.findIndex((b) => b.ref === ref || b === ref); if (bi < 0) return 0; const b = M.brs[bi]; if (b.down[span]) return 0; b.down[span] = true;
+    const sl = b.L / b.n, pad = Math.max(1, (12 - sl) / 2 + 1), t0 = -b.L / 2 + span * sl - pad, t1 = t0 + sl + 2 * pad; let nc = 0; // un elemento corto spezza comunque il passaggio: almeno una cella
+    for (let k = 0; k < M.terr.length; k++) { if (M.brAx[k] !== bi + 1 || M.terr[k] !== 5) continue; const c = M.center(k), t = (c.x - b.x) * b.dx + (c.y - b.y) * b.dy; if (t < t0 || t > t1) continue; M.terr[k] = 3; M.oh[k] = 0; nc++; }
+    if (!nc) return 0; S.lv = (S.lv || 0) + 1; if (M.recomp) M.recomp(); S.compDirty = false; S.compT = S.t;
+    for (const u of S.units) { if (!u.alive || u.d.kind === 'air') continue; const k = M.idx(u.x, u.y); if (M.brAx[k] === bi + 1 && M.terr[k] === 3) { kill(S, u, null); S.ev.push({ k: 'fell', u }); }
+      else if (u.path && u.ord && !u.ord.tgt && !u.drv) { const o = u.ord; u.path = null; try { G.order(S, [u], o.k, o.x, o.y); } catch (e) { u.ord = null; } } } // chi aveva la strada per di lì ne cerca un'altra
+    S.ev.push({ k: 'bridge', x: b.x + b.dx * (t0 + t1) / 2, y: b.y + b.dy * (t0 + t1) / 2, span }); return nc; };
   function kill(S, e, src, fire) {
     e.alive = false; e.hp = 0; leave(e); e.brn = null;
     if (e.teams) { for (const tm of e.teams) { tm.w.team = null; if (tm.w.st === 4) tm.w.st = 3; } e.teams = []; }
@@ -1349,6 +1404,7 @@ G.setSize(W, H);
     // Fumogeni: il carro che vede partire un missile verso di sé (o che incassa un colpo) si copre col fumo.
     if (u.smkReq && S.t >= u.smkReq) { u.smkReq = 0; u.smkT = S.t; S.smokes.push({ x: u.x + Math.cos(u.aim) * 14, y: u.y + Math.sin(u.aim) * 14, r: 36, t: 0, dur: 24, small: true }); S.ev.push({ k: 'smokepop', u }); u.covT = -99; }
     if (d.kind === 'air' && d.fuel && !u.dry) { u.fuel -= dt; if (u.fuel <= 0) { u.fuel = 0; u.dry = true; S.ev.push({ k: 'nofuel', u }); } }
+    if (d.kind !== 'air' && S.map.brAx) onBridge(S.map, u, dt);
     if (u.drv) { drive(S, u, dt); return; }
     if (u.imm || u.dry) { if (u.path) { u.path = null; u.ord = null; } u.job = null; u.mv = false; u.still += dt; if (!u.man && S.t - u.lastFire > 1.5) u.aim = turn(u.aim, u.face, 3 * dt); return; }   // cingolo rotto o serbatoio vuoto: fermo
     if (u.job && jobStep(S, u, dt)) return;
@@ -1520,6 +1576,17 @@ G.setSize(W, H);
         if (nx) { const w2 = { id: S.nextId++, k: 'fix', side: u.side, t: nx }; S.works.push(w2); u.job = w2; } else S.ev.push({ k: 'workdone', wk, u }); }
       return true;
     }
+    if (wk.k === 'br') { // il ponte militare: da fermo sulla riva, gli elementi in acqua uno dopo l'altro
+      if (Math.hypot(u.x - wk.x, u.y - wk.y) > 24) { if (!u.path) { G.order(S, [u], 'move', wk.x, wk.y); u.job = wk; } return false; }
+      if (u.path) u.path = null; if (u.rout > 0) return false;
+      u.mv = false; u.still += dt; if (!wk.on) { wk.on = true; S.ev.push({ k: 'mbstart', wk, u }); }
+      wk.prog += dt;
+      if (wk.prog >= wk.need) { u.pont = Math.max(0, u.pont - wk.L); u.job = null; wk.done = true;
+        const b = G.addBridge(S, wk.ax - wk.dx * 4, wk.ay - wk.dy * 4, wk.bx + wk.dx * 4, wk.by + wk.dy * 4, { side: u.side, n: wk.n }); wk.b = b; /* quattro metri sulla riva per parte, come lo si vede */
+        { const o = wk.over, sg = o ? (o.dx * wk.dx + o.dy * wk.dy >= 0 ? 1 : -1) : 0, tx = o ? o.x + o.dx * sg * (o.L / 2 + 55) : wk.ax - wk.dx * 34 - wk.dy * 30, ty = o ? o.y + o.dy * sg * (o.L / 2 + 55) : wk.ay - wk.dy * 34 + wk.dx * 30; // finito il lavoro libera il passaggio: oltre il ponte se era fermo sull'impalcato, di lato se era sulla riva
+          const kk = G.pk(u), c2 = M.center(M.near(clamp(tx, 20, W - 20), clamp(ty, 20, H - 20), kk)); G.order(S, [u], 'move', c2.x, c2.y); } S.ev.push({ k: 'mbridge', wk, u, b }); S.ev.push({ k: 'workdone', wk, u }); }
+      return true;
+    }
     if (wk.k === 'bk') {
       if (Math.hypot(u.x - wk.x, u.y - wk.y) > 20) { if (!u.path) { G.order(S, [u], 'move', wk.x, wk.y); u.job = wk; } return false; }
       if (u.path) { u.path = null; }
@@ -1671,13 +1738,14 @@ G.setSize(W, H);
     if (d.fuel && u.fuel < d.fuel && s.stock >= 2) { u.fuel = Math.min(d.fuel, u.fuel + d.fuel * .07); s.stock -= 2; u.dry = false; }
     if (d.miner && u.mst < d.miner && s.stock >= 3) { u.mst = Math.min(d.miner, u.mst + 6); s.stock -= 3; }
     if (d.layer && u.lay < d.layer && s.stock >= 2) { u.lay = Math.min(d.layer, u.lay + 6); s.stock -= 2; }
+    if (d.pont && u.pont < d.pont && s.stock >= 4) { u.pont = Math.min(d.pont, u.pont + 26); s.stock -= 4; }
     if ((u.imm || u.optk || u.gunk) && s.stock >= 10 && (u.repT = (u.repT || 0) + 1) >= 10) { u.repT = 0; s.stock -= 10; const c = u.imm ? 'imm' : u.gunk ? 'gun' : 'opt'; if (u.imm) u.imm = false; else if (u.gunk) u.gunk = false; else u.optk = false; S.ev.push({ k: 'fixed', u, c }); }
   }
   function needOf(u) {
     let n = 0;
     if (u.d.fuel && u.fuel < u.d.fuel * .5) n += (1 - u.fuel / u.d.fuel) * 1.3;
     if (u.imm) n += 1.5; if (u.gunk) n += .8; if (u.optk) n += .5;
-    if (u.d.miner) n += (1 - u.mst / u.d.miner) * .6; if (u.d.layer) n += (1 - u.lay / u.d.layer) * .5;
+    if (u.d.miner) n += (1 - u.mst / u.d.miner) * .6; if (u.d.layer) n += (1 - u.lay / u.d.layer) * .5; if (u.d.pont) n += (1 - u.pont / u.d.pont) * .7;
     for (let i = 0; i < u.d.w.length; i++) { const w = u.d.w[i]; if (w.ammo && w.sc < 999) n += (1 - u.ammo[i] / w.ammo) * (w.ind || w.kind === 'msl' || w.kind === 'sam' ? 1.4 : 1); }
     if (u.d.icpt && u.d.icpt.iam) n += 1 - u.iam / u.d.icpt.iam;
     return n + (1 - u.hp / u.d.hp) * 1.3;
@@ -1688,7 +1756,7 @@ G.setSize(W, H);
     for (let side = 0; side < 2; side++) {
       if (!S.autoSup[side]) continue;
       const trucks = U.filter(u => u.alive && u.side === side && u.d.stock && !u.d.depot && u.rout <= 0 && S.t - u.manT > 45);
-      if (!trucks.length) { for (const u of U) if (u.side === side) u.sjob = null; continue; }
+      if (!trucks.length) for (const u of U) if (u.side === side) u.sjob = null; // senza camion niente giri di rifornimento, ma i sanitari lavorano lo stesso
       const foes = U.filter(e => e.alive && e.side !== side && e.spotted && e.d.kind !== 'air');
       const danger = u => foes.some(e => Math.abs(e.x - u.x) < 700 && Math.hypot(e.x - u.x, e.y - u.y) < 700);
       const cand = U.filter(u => u.alive && u.side === side && !u.d.stock && !u.d.jet && u.d.kind !== 'air' && u.rout <= 0 && !u.cq && S.t - u.lastHit > 8 && needOf(u) > .3 && !danger(u));
@@ -1713,6 +1781,25 @@ G.setSize(W, H);
           if (!t.path || !t.ord || Math.hypot(t.ord.x - tx, t.ord.y - ty) > 60) G.order(S, [t], 'fast', tx, ty);
         } else if (t.path) G.stop([t]);
       }
+      // Sanitari: con il rifornimento automatico lavorano da soli. Ogni mezzo va dal gruppo di feriti più vicino che nessun altro sta servendo,
+      // si ferma un centinaio di metri più indietro (di più se lì vicino c'è il nemico: i barellieri arrivano a 220 m) e manda i barellieri; finito lì, passa al gruppo dopo.
+      // Senza feriti da raccogliere segue la fanteria, qualche centinaio di metri dietro. Un ordine dato a mano vale per 45 secondi.
+      { const meds = S.aiT && S.t - S.aiT[side] < 12 ? [] : U.filter(u => u.alive && u.side === side && u.d.med && u.rout <= 0 && !u.imm && !u.dry && S.t - u.manT > 45); // chi è comandato dall'IA ha già chi li manda
+        if (meds.length) { const served = new Set(), bk = side ? 1 : -1;
+          for (const m of U) if (m.alive && m.side === side && m.d.med && m.teams) for (const tm of m.teams) served.add(tm.w);
+          for (const m of meds) {
+            if (m.teams && m.teams.length) { if (m.path) G.stop([m]); m.mjob = 'cura'; continue; }          // i barellieri sono fuori: li aspetta dove sono
+            let near = null, bd = 5000; for (const q of S.wnd) { if (q.side !== side || q.team || q.st === 4 || q.dead || q.done || served.has(q)) continue; const d = Math.hypot(q.x - m.x, q.y - m.y) * (q.st < 3 ? 1 : 1.25); if (d < bd) { bd = d; near = q; } }
+            if (near) { for (const q of S.wnd) if (q.side === side && Math.hypot(q.x - near.x, q.y - near.y) < 160) served.add(q);
+              const hot = foes.some(e => Math.hypot(e.x - near.x, e.y - near.y) < 450), off = hot ? 160 : 95, tx = clamp(near.x + bk * off, 30, W - 30), ty = clamp(near.y, 30, H - 30); m.mjob = 'feriti';
+              if (Math.hypot(near.x - m.x, near.y - m.y) > off + 45) { if (!m.path || !m.ord || Math.hypot(m.ord.x - tx, m.ord.y - ty) > 90) G.order(S, [m], 'fast', tx, ty); }
+              else if (m.path) G.stop([m]);
+              continue; }
+            // nessun ferito: resta a portata della fanteria che combatte, dietro di lei
+            let cx = 0, cy = 0, n = 0; for (const f of U) if (f.alive && f.side === side && f.d.kind === 'inf' && !f.ride && f.rout <= 0) { cx += f.x; cy += f.y; n++; }
+            m.mjob = null; if (!n) continue; cx /= n; cy /= n; let bf = null, bfd = 1e9; for (const f of U) if (f.alive && f.side === side && f.d.kind === 'inf' && !f.ride && f.rout <= 0) { const d = Math.hypot(f.x - m.x, f.y - m.y); if (d < bfd) { bfd = d; bf = f; } }
+            if (bf && bfd > 650 && !m.path) { const tx = clamp(bf.x + bk * 320, 30, W - 30), ty = clamp(bf.y, 30, H - 30); if (!foes.some(e => Math.hypot(e.x - tx, e.y - ty) < 600)) { G.order(S, [m], 'fast', tx, ty); m.mjob = 'segue'; } }
+          } } }
       for (const h of U) {
         if (!h.alive || h.side !== side || h.type !== 'heli' || h.dry) continue; const low = h.fuel < h.d.fuel * .25;
         if (!low && (h.path || h.ord || S.t - h.manT < 45 || needOf(h) < .7)) continue; if (low && h.goFuel && h.path) continue; h.goFuel = low;
@@ -1988,7 +2075,7 @@ G.setSize(W, H);
     if ((A.vis += dt) >= .3) { vision(S, A.vis); A.vis = 0; }
     if ((A.tg += dt) >= .25) { A.tg = 0; targeting(S); }
     for (let i = 0; i < U.length; i++) { const u = U[i]; if (!u.alive) continue; if (u.brn) { burnUnit(S, u, dt); if (!u.alive) continue; } move(S, u, dt); fire(S, u, dt); if (!u.d.jet) morale(S, u, dt); }
-    separate(S); wounded(S, dt); medics(S, dt); if (S.cqs.length) closeCombat(S, dt);
+    separate(S); if (S.map.brAx && S.map.brs.length) for (const u of S.units) if (u.alive && u.d.kind !== 'air') onBridge(S.map, u, 0); /* chi è stato spinto di lato da un vicino torna subito sull'impalcato */ wounded(S, dt); medics(S, dt); if (S.cqs.length) closeCombat(S, dt);
     if (S.secs.length) { for (const q of S.secs) if (!q.done && S.t >= q.t) { q.done = true; blast(S, q.x, q.y, G.SECB, 2, null); S.ev.push({ k: 'sec', u: q.u, x: q.x, y: q.y, i: q.i, n: q.n }); } if (S.secs.some(q => q.done)) S.secs = S.secs.filter(q => !q.done); }
     let any = false;
     if ((A.ad = (A.ad || 0) + dt) >= .2) { airDefense(S, A.ad); A.ad = 0; }
@@ -2003,7 +2090,8 @@ G.setSize(W, H);
     for (const k of S.smokes) k.t += dt; if (S.smokes.length && S.smokes.some(k => k.t > k.dur)) S.smokes = S.smokes.filter(k => k.t <= k.dur);
     for (const f of S.fires) f.t += dt; if (S.fires.length && S.fires.some(f => f.t > f.dur)) S.fires = S.fires.filter(f => f.t <= f.dur);
     if ((A.sec += dt) >= 1) { A.sec = 0; everySecond(S); const M = S.map; if (M.icov && (S.lv || 0) !== M.icLv && S.t - (M.icT || 0) > 20) { M.icov = null; M.icLv = S.lv || 0; M.icT = S.t; } }
-    if ((A.sup = (A.sup || 0) + dt) >= 2) { A.sup = 0; supplyRun(S); }
+    if ((A.sup = (A.sup || 0) + dt) >= 2) { A.sup = 0; supplyRun(S);
+      for (const w of S.works) if (w.k === 'br' && !w.done && !S.units.some(u => u.alive && u.job === w)) { w.done = w.dead = true; S.ev.push({ k: 'mbcancel', wk: w }); } } // un ponte lasciato a metà si perde
     if ((A.inc += dt) >= 5) {
       A.inc = 0;
       for (let s = 0; s < 2; s++) { S.pts[s] += G.income(S, s); if (S.opts.mode === 'zone') S.score[s] += G.zoneValue(S, s); }
@@ -2047,16 +2135,18 @@ G.setSize(W, H);
     // Due depositi nelle retrovie, ai lati, e i mezzi del genio.
     for (const fy of [.3, .7]) G.buy(S, s, 'dep', s ? W - 120 - Math.random() * 200 : 120 + Math.random() * 200, G.clamp(H * fy + (Math.random() - .5) * 300, 80, H - 80));
     list.splice(18, 0, 'dig', 'eng', 'mcl'); list.splice(34, 0, 'mnl', 'obs'); list.splice(44, 0, 'dig', 'tos');
+    { const M = S.map; let wet = 0; for (let k = 0; k < M.terr.length; k += 7) if (M.terr[k] === 3 || M.terr[k] === 5) wet++; if (wet > 40) list.splice(22, 0, 'brg'); } // dove c'è un fiume, i pontieri vengono dietro
     // Se lo schieramento non ha una pedina, al suo posto ne schiera una simile (un deck su ruote non ha carri: blindati e carri leggeri).
     const alt = { tank: ['lt', 'ifv', 'apc'], heavy: ['tank', 'lt', 'atv'], ifv: ['apc', 'lt'], apc: ['ifv', 'inf'], lt: ['tank', 'apc'], atv: ['at'], mlrs: ['how', 'mort'], how: ['mort'], mort: ['how'], aa: ['mpd'], snp: ['inf'], mpd: ['aa'] };
     list.forEach((t0, i) => {
       let t = t0; if (G.buyCheck(S, s, t)) t = (alt[t0] || []).find(q => !G.buyCheck(S, s, q)); if (!t) return;
-      const e = es[i % es.length], back = t === 'how' || t === 'mlrs' || t === 'sup' || t === 'mort' || t === 'dig' || t === 'eng' || t === 'mcl' || t === 'mnl' || t === 'obs' || t === 'tos' || t === 'rad' || t === 'cram' || t === 'sam' || t === 'abm' || t === 'tbm' || t === 'cru' || t === 'irbm';
+      const e = es[i % es.length], back = t === 'how' || t === 'mlrs' || t === 'sup' || t === 'mort' || t === 'dig' || t === 'eng' || t === 'brg' || t === 'mcl' || t === 'mnl' || t === 'obs' || t === 'tos' || t === 'rad' || t === 'cram' || t === 'sam' || t === 'abm' || t === 'tbm' || t === 'cru' || t === 'irbm';
       G.buy(S, s, t, G.clamp(fx + (s ? 1 : -1) * ((back ? 700 : 60) + Math.random() * 420), 60, W - 60), G.clamp(e.y + (Math.random() - .5) * 760, 60, H - 60));
     });
   };
 
   AI.prototype.think = function (dt) {
+    (this.S.aiT || (this.S.aiT = [-99, -99]))[this.side] = this.S.t;
     if ((this.acc += dt) < this.iv) return;
     this.acc = 0;
     const S = this.S, s = this.side; if (S.phase !== 'battle') return;
@@ -2104,7 +2194,7 @@ G.setSize(W, H);
     if (this.next && S.pts[s] >= S.defs[s][this.next].cost) {
       // I rinforzi puntano al caposaldo più avanzato che si sta contendendo: entrano dal bordo più vicino.
       const fz = S.zones[this.zs[Math.min(this.zs.length - 1, Math.max(0, mine.filter(u => u.d.cmd).length - 1))]], a = Math.atan2(this.home.y - fz.y, this.home.x - fz.x);
-      const t = this.next, rear = { how: 1500, mlrs: 1700, mort: 800, sup: 400, mcl: 350, mnl: 600, obs: 600, tos: 1300, eng: 500, dig: 500, rad: 2000, sam: 1500, abm: 2200, cram: 750, tbm: 2200, cru: 2200, irbm: 2400 }[t] || 500;
+      const t = this.next, rear = { how: 1500, mlrs: 1700, mort: 800, sup: 400, mcl: 350, mnl: 600, obs: 600, tos: 1300, eng: 500, dig: 500, brg: 650, rad: 2000, sam: 1500, abm: 2200, cram: 750, tbm: 2200, cru: 2200, irbm: 2400 }[t] || 500;
       G.buy(S, s, t, G.clamp(fz.x + Math.cos(a) * rear + (Math.random() - .5) * 300, 60, W - 60), G.clamp(fz.y + Math.sin(a) * rear + (Math.random() - .5) * 300, 60, H - 60));
       this.next = null;
     }
@@ -2223,6 +2313,14 @@ G.setSize(W, H);
         continue;
       }
       if (u.d.radar || (u.d.icpt && u.type !== 'mpd')) { this.station(u, ground, behind, u.type === 'cram' ? 750 : u.type === 'rad' ? 2000 : u.type === 'sam' ? 1500 : 2200); continue; }
+      if (u.d.bridger) { // Pontieri: se il fiume taglia la strada verso un caposaldo non suo (i ponti sono caduti), ne gettano uno sul tragitto
+        if (u.job || u.path || u.pont < 40 || (u.brT && S.t - u.brT < 25)) continue; u.brT = S.t;
+        const M = S.map, cp = M.comp.veh, cu = cp[M.near(u.x, u.y, 'veh')]; let tz = null, td = 1e9;
+        for (const z of S.zones) { if (z.own === s) continue; if (cp[M.near(z.x, z.y, 'veh')] === cu) continue; const d = dist(z, u); if (d < td) { td = d; tz = z; } }
+        if (!tz) continue; const n = Math.ceil(td / 8); let done = false;
+        for (let i = 1; i < n && !done; i++) { const x = u.x + (tz.x - u.x) * i / n, y = u.y + (tz.y - u.y) * i / n; if (G.terrAt(M, x, y) !== 3) continue; done = true; for (const [ox, oy] of [[0, 0], [0, 60], [0, -60], [0, 140], [0, -140], [60, 0], [-60, 0]]) if (!G.orderBridge(S, u, x + ox, y + oy)) break; }
+        continue;
+      }
       if (u.d.med) {
         // Vanno dove ci sono feriti da raccogliere (a 150 m da loro, dal lato di casa), altrimenti restano dietro il fronte.
         if (u.teams && u.teams.length) continue;
@@ -2314,8 +2412,8 @@ G.buildFromWorld = function (env) {
     return i;
   };
   M.toWorld = (x, y) => ({ x: X0 + x, z: Z0 + y }); M.toSim = (x, z) => ({ x: x - X0, y: z - Z0 });
-  const terr = M.terr, oh = M.oh, hc = M.hc;
-  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) { const k = j * gw + i, x = X0 + (i + 0.5) * C, z = Z0 + (j + 0.5) * C; hc[k] = env.ground(x, z); if (env.water(x, z)) terr[k] = 3; }
+  const terr = M.terr, oh = M.oh, hc = M.hc, wat = new Uint8Array(M.terr.length); // wat: dove sotto c'è acqua, anche quando sopra passa una strada
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) { const k = j * gw + i, x = X0 + (i + 0.5) * C, z = Z0 + (j + 0.5) * C; hc[k] = env.ground(x, z); if (env.water(x, z)) { terr[k] = 3; wat[k] = 1; } }
   // boschi: la densità del bosco del mondo, più gli alberi sparsi dove sono fitti (tre o più in un quadrato di 30 m)
   // vegetazione per la linea di vista: densità (0-255) e altezza delle chiome cella per cella; un albero isolato copre poco, un filare un po', un bosco tutto
   const tc = new Uint8Array(n), vd = M.vd, vh = M.vh, addV = (k, a, h) => { vd[k] = Math.min(255, vd[k] + a); if (h > vh[k]) vh[k] = h; };
@@ -2333,7 +2431,12 @@ G.buildFromWorld = function (env) {
   M.dirt = new Uint8Array(n); const asf = new Uint8Array(n);   // strade bianche: dove passa anche l'asfalto, vince l'asfalto
   // di ogni cella di strada si ricorda quale via le passa più vicino e in quale tratto: i mezzi seguiranno quella mezzeria, non i quadretti
   M.roads = []; M.rd = new Int32Array(n).fill(-1); const rdd = new Float32Array(n).fill(1e18);
-  for (const r of env.roads) { const P = r.pts.map(([x, z]) => M.toSim(x, z)), ri = M.roads.length; if (P.length > 8000) continue; M.roads.push({ P, w: r.w || 8, dirt: !!r.dirt }); for (let i = 1; i < P.length; i++) stamp(P[i - 1].x, P[i - 1].y, P[i].x, P[i].y, Math.max(5.2, (r.w || 8) / 2), (k, d2) => { if (!r.dirt) { asf[k] = 1; M.dirt[k] = 0; } else if (!asf[k]) M.dirt[k] = 1; terr[k] = terr[k] === 3 ? (r.bridge === false ? 3 : 5) : 4; oh[k] = 0; vd[k] = Math.min(vd[k], 40); const dq = d2 + (r.dirt ? 9 : 0); if (dq < rdd[k]) { rdd[k] = dq; M.rd[k] = ri * 8192 + (i - 1); } }); }
+  for (const r of env.roads) { const P = r.pts.map(([x, z]) => M.toSim(x, z)), ri = M.roads.length; if (P.length > 8000) continue; M.roads.push({ P, w: r.w || 8, dirt: !!r.dirt }); for (let i = 1; i < P.length; i++) stamp(P[i - 1].x, P[i - 1].y, P[i].x, P[i].y, Math.max(5.2, (r.w || 8) / 2), (k, d2) => { if (!r.dirt) { asf[k] = 1; M.dirt[k] = 0; } else if (!asf[k]) M.dirt[k] = 1; terr[k] = terr[k] === 3 || terr[k] === 5 ? (r.bridge === false ? terr[k] : 5) : 4; oh[k] = 0; vd[k] = Math.min(vd[k], 40); const dq = d2 + (r.dirt ? 9 : 0); if (dq < rdd[k]) { rdd[k] = dq; M.rd[k] = ri * 8192 + (i - 1); } }); }
+  // ponti: l'impalcato è strada sopra l'acqua, una striscia di celle che si toccano di lato; di ogni cella si ricorda di quale ponte è, così chi ci passa resta sulla carreggiata
+  M.brs = []; M.brAx = new Uint8Array(n);
+  for (const b of env.bridges || []) { const a = M.toSim(b.ax, b.az), e = M.toSim(b.bx, b.bz), L = Math.hypot(e.x - a.x, e.y - a.y) || 1, id = M.brs.length + 1; if (id > 250) break;
+    M.brs.push({ x: (a.x + e.x) / 2, y: (a.y + e.y) / 2, dx: (e.x - a.x) / L, dy: (e.y - a.y) / L, L, n: b.n || 1, lv: Math.max(1.2, Math.min(2.6, (b.road || 4.8) - 2.3)), li: Math.max(2, (b.walk || 6) - 1), ref: b.ref || null, down: [] });
+    stamp(a.x, a.y, e.x, e.y, 7.6, (k) => { if (wat[k]) { terr[k] = 5; oh[k] = 0; M.brAx[k] = id; } }); }
   // edifici: la sagoma è un ostacolo alto quanto il palazzo; attorno, cortili e giardini (paese)
   let bi = 0;
   for (const b of env.blds) {

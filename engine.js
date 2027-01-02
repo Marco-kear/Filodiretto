@@ -990,6 +990,34 @@ vec4 fieldAt(vec2 P) { // appezzamenti e strisce: lo stesso disegno di fieldAt i
   return vec4(td, fh1(vec2(k * 131.0 + iu, bh + 3.0)), hg, fh1(cid + vec2(3.0, 11.0)));
 }
 `;
+// Built-up ground: where the houses stand nobody ploughs. A map-wide mask made once the buildings are placed:
+// r = how near the nearest wall is (1 at the wall, 0 at 40 m), g = settled ground (a town, a village, the plot round a lone house).
+const _noSet = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); _noSet.needsUpdate = true;
+export const SETTLE = { tex: { value: _noSet }, own: null, at: () => 0, core: () => 0, dist: () => 1e9, k: { value: new THREE.Vector4(0.8, 3.2, 0, 0) }, yard: { value: new THREE.Color(0.2, 0.3, 0.1) }, apron: { value: new THREE.Color(0.5, 0.47, 0.41) } };
+export function clearSettle() { if (SETTLE.own) SETTLE.own.dispose(); SETTLE.own = null; SETTLE.tex.value = _noSet; SETTLE.at = () => 0; SETTLE.core = () => 0; SETTLE.dist = () => 1e9; }
+export function buildSettle(S, boxes, N) {
+  clearSettle(); if (!boxes || !boxes.length) return 0;
+  const half = S / 2, c = S / N, d = new Float32Array(N * N).fill(1e9), RC = 45, REACH = 46;
+  for (const b of boxes) { // the true distance from each point to the nearest wall, as far as it matters
+    const i0 = Math.max(0, Math.floor((b.x0 - REACH + half) / c)), i1 = Math.min(N - 1, Math.floor((b.x1 + REACH + half) / c)), j0 = Math.max(0, Math.floor((b.z0 - REACH + half) / c)), j1 = Math.min(N - 1, Math.floor((b.z1 + REACH + half) / c));
+    for (let j = j0; j <= j1; j++) { const z = (j + 0.5) * c - half, dz = z < b.z0 ? b.z0 - z : z > b.z1 ? z - b.z1 : 0, o = j * N;
+      for (let i = i0; i <= i1; i++) { const x = (i + 0.5) * c - half, dx = x < b.x0 ? b.x0 - x : x > b.x1 ? x - b.x1 : 0, q = dx && dz ? Math.hypot(dx, dz) : dx + dz; if (q < d[o + i]) d[o + i] = q; } } }
+  // settled = near the houses, and the gaps between houses that stand close: the ground within RC of a wall, taken in again by RC - 22 (so a house alone keeps some 22 m round it, and a village is one piece)
+  const e = new Float32Array(N * N); for (let i = 0; i < e.length; i++) e[i] = d[i] < RC ? 1e9 : 0;
+  const A = 1, B2 = 1.4142; // distance to the open country, in cells
+  for (let j = 0; j < N; j++) for (let i = 0, o = j * N; i < N; i++) { let v = e[o + i]; if (!v) continue; if (i && e[o + i - 1] + A < v) v = e[o + i - 1] + A; if (j) { if (e[o - N + i] + A < v) v = e[o - N + i] + A; if (i && e[o - N + i - 1] + B2 < v) v = e[o - N + i - 1] + B2; if (i < N - 1 && e[o - N + i + 1] + B2 < v) v = e[o - N + i + 1] + B2; } e[o + i] = v; }
+  for (let j = N - 1; j >= 0; j--) for (let i = N - 1, o = j * N; i >= 0; i--) { let v = e[o + i]; if (!v) continue; if (i < N - 1 && e[o + i + 1] + A < v) v = e[o + i + 1] + A; if (j < N - 1) { if (e[o + N + i] + A < v) v = e[o + N + i] + A; if (i < N - 1 && e[o + N + i + 1] + B2 < v) v = e[o + N + i + 1] + B2; if (i && e[o + N + i - 1] + B2 < v) v = e[o + N + i - 1] + B2; } e[o + i] = v; }
+  // the heart of a town: where a good part of the ground within sixty metres lies under roofs (rows of houses, blocks of flats), not where houses stand apart in their gardens
+  const N1 = N + 1, I = new Float32Array(N1 * N1), rw = Math.max(2, Math.round(60 / c)); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) I[(j + 1) * N1 + i + 1] = (d[j * N + i] === 0 ? 1 : 0) + I[j * N1 + i + 1] + I[(j + 1) * N1 + i] - I[j * N1 + i];
+  const D = new Uint8Array(N * N * 2), e0 = RC - 27, e1 = RC - 15; let n = 0;
+  for (let j = 0; j < N; j++) for (let ii = 0; ii < N; ii++) { const i = j * N + ii, q = d[i]; D[i * 2] = q >= 40 ? 0 : Math.round(255 * (1 - q / 40)); const ee = e[i] * c, g = ee <= e0 ? 0 : ee >= e1 ? 1 : (ee - e0) / (e1 - e0); let k = 0;
+    if (g > 0.5) { const x0 = Math.max(0, ii - rw), x1 = Math.min(N, ii + rw + 1), z0 = Math.max(0, j - rw), z1 = Math.min(N, j + rw + 1), cov = (I[z1 * N1 + x1] - I[z0 * N1 + x1] - I[z1 * N1 + x0] + I[z0 * N1 + x0]) / ((x1 - x0) * (z1 - z0)); k = cov <= 0.14 ? 0 : cov >= 0.24 ? 1 : (cov - 0.14) / 0.1; }
+    D[i * 2 + 1] = Math.round(127.5 * g * g * (3 - 2 * g) + 127.5 * k * k * (3 - 2 * k)); if (g > 0.5) n++; } // g: the lower half says settled, the upper half says the heart of a town
+  const t = new THREE.DataTexture(D, N, N, THREE.RGFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; SETTLE.own = t; SETTLE.tex.value = t;
+  const tex = (x, z, ch) => { const fx = (x + half) / c - 0.5, fz = (z + half) / c - 0.5, i = Math.floor(fx), j = Math.floor(fz); if (i < 0 || j < 0 || i >= N - 1 || j >= N - 1) return 0; const u = fx - i, v = fz - j, o = (j * N + i) * 2 + ch; return (D[o] * (1 - u) + D[o + 2] * u) * (1 - v) + (D[o + N * 2] * (1 - u) + D[o + N * 2 + 2] * u) * v; };
+  SETTLE.at = (x, z) => Math.min(1, tex(x, z, 1) / 127.5); SETTLE.core = (x, z) => Math.max(0, tex(x, z, 1) / 127.5 - 1); SETTLE.dist = (x, z) => (1 - tex(x, z, 0) / 255) * 40;
+  return n * c * c / 1e4; // hectares of settled ground
+}
 export const FOREST = { tex: { value: _noFor }, p: { value: new THREE.Vector4(1000, 0, 1e9, 1e9) }, c: { value: new THREE.Color(0.05, 0.09, 0.045) }, land: { value: 0 }, near: { value: 0 } }; // land: how much of the open country is farmed
 export const ALT = { value: new THREE.Vector4(1e9, 1e9, 1e9, 1e9) }, ALTR = { value: new THREE.Vector4(1e9, 1e9, 1e9, 1e9) }; // metres above which bare rock, then snow, take over (start, full, start, full): inside the map, and on the land beyond it
 export function terrainMat(map, ring = false) {
@@ -997,9 +1025,9 @@ export function terrainMat(map, ring = false) {
   if (ring) m.defines = { RING: '' };
   const det = tex('detail');
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.detail = { value: det }; sh.uniforms.uSnow = SNOW; sh.uniforms.uSand = SAND; sh.uniforms.uRock = ROCK; Object.assign(sh.uniforms, ssrUniforms(), { uWet: WET, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, tForest: FOREST.tex, uForP: FOREST.p, uForC: FOREST.c, uLand: FOREST.land, uCropNear: FOREST.near, uTimeT: SHOCK.time, uBed: BEDU, uAlt: ring ? ALTR : ALT });
+    sh.uniforms.detail = { value: det }; sh.uniforms.uSnow = SNOW; sh.uniforms.uSand = SAND; sh.uniforms.uRock = ROCK; Object.assign(sh.uniforms, ssrUniforms(), { uWet: WET, uSkyT: SKYU.top, uSkyH: SKYU.hor, uSunW: SKYU.sun, tForest: FOREST.tex, tSettle: SETTLE.tex, uSetK: SETTLE.k, uYardC: SETTLE.yard, uApronC: SETTLE.apron, uForP: FOREST.p, uForC: FOREST.c, uLand: FOREST.land, uCropNear: FOREST.near, uTimeT: SHOCK.time, uBed: BEDU, uAlt: ring ? ALTR : ALT });
     sh.vertexShader = 'varying vec3 vWP2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWP2 = (modelMatrix * vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader = SSR_GLSL + FIELD_GLSL + '\nuniform sampler2D detail, tForest; uniform float uSnow, uSand, uWet; uniform vec3 uSkyT, uSkyH, uSunW, uForC; uniform vec4 uRock, uForP, uAlt; uniform float uLand, uBed, uCropNear, uTimeT; varying vec3 vWP2; float tPaved = 0.0, tWorn = 0.0, tPud = 0.0, tSteep = 0.0, tBig = 0.5, tSnowK = 0.0, tUp = 1.0, tVeg = 0.0, tBare = 0.0, tSandWet = 0.0;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.86 - 0.3 * tWorn, tPaved); roughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * uWet), 0.05, tPud); roughnessFactor = mix(roughnessFactor, 0.2, tSandWet * 0.85);').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    sh.fragmentShader = SSR_GLSL + FIELD_GLSL + '\nuniform sampler2D detail, tForest, tSettle; uniform float uSnow, uSand, uWet; uniform vec3 uSkyT, uSkyH, uSunW, uForC, uYardC, uApronC; uniform vec4 uRock, uForP, uAlt, uSetK; uniform float uLand, uBed, uCropNear, uTimeT; varying vec3 vWP2; float tPaved = 0.0, tWorn = 0.0, tPud = 0.0, tSteep = 0.0, tBig = 0.5, tSnowK = 0.0, tUp = 1.0, tVeg = 0.0, tBare = 0.0, tSandWet = 0.0;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.86 - 0.3 * tWorn, tPaved); roughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * uWet), 0.05, tPud); roughnessFactor = mix(roughnessFactor, 0.2, tSandWet * 0.85);').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       if (tPud > 0.01) { // standing water mirrors the sky and whatever stands or burns beyond it
         vec3 Vw = normalize(vWP2 - cameraPosition); vec2 rp = (texture2D(detail, vWP2.xz / 1.3).rg - 0.5) * 0.03; vec3 Nw = normalize(vec3(rp.x, 1.0, rp.y)); vec3 Rw = reflect(Vw, Nw);
         float fr = 0.03 + 0.97 * pow(1.0 - max(dot(-Vw, Nw), 0.0), 5.0); vec3 sk = mix(uSkyH, uSkyT, pow(max(Rw.y, 0.0), 0.45));
@@ -1017,13 +1045,14 @@ export function terrainMat(map, ring = false) {
         float mx0 = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mn0 = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
         tSoil = (1.0 - (1.0 - smoothstep(0.035, 0.1, mx0 - mn0)) * (1.0 - smoothstep(0.3, 0.5, mx0))) * (1.0 - tSteep) * (1.0 - uSnow) * smoothstep(0.02, 0.07, mx0 - mn0) * (1.0 - bed);
         if (tSoil > 0.01) {
+        vec2 stl = texture2D(tSettle, vWP2.xz / uForP.x + 0.5).rg; float town = min(1.0, stl.g * 2.0), core = max(0.0, stl.g * 2.0 - 1.0); // built-up ground: no plots, no crops, no field tracks; core: the heart of a town
         vec4 FA = fieldAt(vWP2.xz); float td = FA.x, fw = fwidth(td); // metres to the nearest plot boundary: that is where the track runs
         float veg = smoothstep(-0.02, 0.05, diffuseColor.g - diffuseColor.b - 0.6 * max(diffuseColor.r - diffuseColor.g, 0.0)); // grass and crops, not sand
         float plot = FA.w;
         vec3 tone = mix(mix(vec3(1.06, 1.02, 0.95), vec3(1.1, 1.03, 0.84), veg), mix(vec3(0.93, 0.95, 0.96), vec3(0.88, 0.98, 0.88), veg), smoothstep(0.3, 0.7, d4 * 0.7 + d2 * 0.3)) * mix(vec3(1.0), 0.88 + 0.24 * vec3(plot, fract(plot * 7.3) * 0.6 + 0.4 * plot, fract(plot * 3.1)), veg * 0.8);
-        diffuseColor.rgb *= mix(vec3(1.0), tone, tSoil);
+        diffuseColor.rgb *= mix(vec3(1.0), tone, tSoil * (1.0 - 0.85 * town));
         { // farmed country: each plot under its own crop — ripening grain, fresh plough, root crops, hay — with hedges along some of the boundaries. Only on gentle ground, and not at the observer's feet, where the real grass stands
-          float fk = uLand * veg * tSoil * (1.0 - smoothstep(0.03, 0.12, 1.0 - tUp)) * mix(smoothstep(140.0, 460.0, distance(vWP2, cameraPosition)), 1.0, uCropNear) * mix(1.0, smoothstep(1.6, 3.4, vWP2.y), step(0.5, uBed));
+          float fk = uLand * veg * tSoil * (1.0 - smoothstep(0.03, 0.12, 1.0 - tUp)) * mix(smoothstep(140.0, 460.0, distance(vWP2, cameraPosition)), 1.0, uCropNear) * mix(1.0, smoothstep(1.6, 3.4, vWP2.y), step(0.5, uBed)) * (1.0 - town);
           if (fk > 0.01) { float ph = FA.y, lum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) / 0.3;
             vec3 crop = ph < 0.34 ? diffuseColor.rgb : (ph < 0.46 ? vec3(0.56, 0.47, 0.2) : ph < 0.52 ? vec3(0.2, 0.29, 0.1) : ph < 0.68 ? vec3(0.33, 0.25, 0.165) : ph < 0.86 ? vec3(0.13, 0.26, 0.085) : vec3(0.42, 0.47, 0.21)) * clamp(lum, 0.7, 1.3) * (0.86 + 0.28 * d2);
             diffuseColor.rgb = mix(diffuseColor.rgb, crop, fk * 0.8);
@@ -1037,7 +1066,18 @@ export function terrainMat(map, ring = false) {
         vec3 earth = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) * vec3(1.22, 1.0, 0.76);
         float bare = smoothstep(0.52, 0.68, d2 * 0.55 + d1 * 0.2 + d4 * 0.25) * tSoil; diffuseColor.rgb = mix(diffuseColor.rgb, earth, bare * mix(0.28, 0.7, veg));
         float trk = (1.0 - smoothstep(0.3, 0.8, abs(td - 0.85))) * (1.0 - smoothstep(0.8, 2.5, fw)) * 0.75 + (1.0 - smoothstep(1.5, 2.6, td)) * (1.0 - smoothstep(3.0, 9.0, fw)) * 0.35;
-        diffuseColor.rgb = mix(diffuseColor.rgb, earth * 1.12, trk * tSoil * 0.8); tVeg = veg * tSoil; tBare = clamp(bare + trk * tSoil, 0.0, 1.0); } }
+        trk *= 1.0 - town;
+        diffuseColor.rgb = mix(diffuseColor.rgb, earth * 1.12, trk * tSoil * 0.8); tVeg = veg * tSoil; tBare = clamp(bare + trk * tSoil, 0.0, 1.0);
+        if (town > 0.01) { // between the houses: mown grass or swept earth, worn where people walk; against every wall a band of gravel
+          float lm = clamp(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) / 0.2, 0.8, 1.2), worn = smoothstep(0.5, 0.74, d2 * 0.6 + d4 * 0.4);
+          vec3 yd = mix(uYardC * lm * (0.86 + 0.28 * d1) * (0.94 + 0.12 * d3), earth * 1.05, worn * 0.45);
+          diffuseColor.rgb = mix(diffuseColor.rgb, yd, town * tSoil * veg * uSetK.x);
+          if (core > 0.01) { // in the heart of a town the ground between the buildings is hard standing: slabs, worn and patched, with the odd weed in the joints
+            vec2 sq = vWP2.xz / 1.6; float jn = step(0.045, min(fract(sq.x), fract(sq.y))), hq = fract(sin(dot(floor(sq), vec2(12.9898, 78.233))) * 43758.5453), hs = smoothstep(0.35, 0.65, core + (d2 - 0.5) * 0.5) * uSetK.z;
+            vec3 pv = uApronC * mix(0.86, 1.06, hq) * (0.78 + 0.22 * jn) * (0.88 + 0.24 * d1); pv = mix(pv, pv * vec3(0.8, 0.79, 0.77), worn * 0.5);
+            diffuseColor.rgb = mix(diffuseColor.rgb, pv, hs * tSoil); tVeg *= 1.0 - hs; tBare = max(tBare, hs * 0.8); }
+          float dw = (1.0 - stl.r) * 40.0, ap = (1.0 - smoothstep(uSetK.y - 0.45, uSetK.y + 0.45, dw + (d1 - 0.5) * 0.9)) * step(0.01, uSetK.y) * tSoil;
+          diffuseColor.rgb = mix(diffuseColor.rgb, uApronC * (0.8 + 0.4 * d3) * (0.9 + 0.2 * d1), ap * 0.9); tVeg *= 1.0 - ap; tBare = max(tBare * (1.0 - 0.6 * town), ap); } } }
       if (uBed > 0.5 && vWP2.y < 1.4) { // the bed: pale sand and gravel in the shallows, weed and dark silt lower down; above the water line a band of damp ground
         float dp = clamp(-vWP2.y / 7.0, 0.0, 1.0); vec3 silt = mix(vec3(0.5, 0.45, 0.34), vec3(0.17, 0.2, 0.17), smoothstep(0.0, 0.8, dp)) * (0.72 + 0.56 * d1) * (0.82 + 0.36 * d2);
         silt = mix(silt, silt * vec3(1.4, 1.36, 1.25), smoothstep(0.62, 0.78, d3) * (1.0 - dp) * 0.6); // stones showing through
@@ -1459,9 +1499,9 @@ export function buildTerrain(M) {
   // roads: sampled every 12 m with their heights evened out along the way, so they are cut into slopes and carried on fills instead of draped over them
   const RG = new Map(), RC = 64, rk = (x, z) => Math.floor(x / RC) * 100003 + Math.floor(z / RC), sea = M.water ? 1 : -1e9;
   for (const rd of (M.roads ? M.roads() : [])) { const P = [];
-    for (let k = 0; k < rd.pts.length - 1; k++) { const [ax, az] = rd.pts[k], [bx, bz] = rd.pts[k + 1], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 12)); for (let q = 0; q < n; q++) { const x = ax + (bx - ax) * q / n, z = az + (bz - az) * q / n; P.push({ x, z, h: M.height(x, z), w: rd.w || 8 }); } }
-    if (rd.level !== false) { const h0 = P.map((p) => p.h), win = rd.grade ?? 6; for (let i = 0; i < P.length; i++) { let a = 0, c = 0; for (let q = Math.max(0, i - win); q <= Math.min(P.length - 1, i + win); q++) { a += h0[q]; c++; } P[i].h = a / c; } }
-    for (const p of P) { if (p.h < sea) continue; const k = rk(p.x, p.z); let a = RG.get(k); if (!a) RG.set(k, (a = [])); a.push(p); } }
+    for (let k = 0; k < rd.pts.length - 1; k++) { const [ax, az] = rd.pts[k], [bx, bz] = rd.pts[k + 1], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 12)); for (let q = 0; q < n; q++) { const x = ax + (bx - ax) * q / n, z = az + (bz - az) * q / n, fx = M.roadFix ? M.roadFix(x, z) : null; P.push({ x, z, h: fx ? fx.h : M.height(x, z), w: rd.w || 8, fix: !!fx, air: !!(fx && fx.air) }); } }
+    if (rd.level !== false) { const h0 = P.map((p) => p.h), win = rd.grade ?? 6; for (let i = 0; i < P.length; i++) { if (P[i].fix) continue; let a = 0, c = 0; for (let q = Math.max(0, i - win); q <= Math.min(P.length - 1, i + win); q++) { a += h0[q]; c++; } P[i].h = a / c; } } /* at a bridge the road keeps the height the bridge gives it: the ramp up to the deck, the deck itself */
+    for (const p of P) { if (p.h < sea || p.air) continue; /* over the spans the ground is left as it is */ const k = rk(p.x, p.z); let a = RG.get(k); if (!a) RG.set(k, (a = [])); a.push(p); } }
   let rdD = 1e9, rdP = null; const nearRoad = (x, z) => { rdD = 1e9; rdP = null; if (!RG.size) return; const cx = Math.floor(x / RC), cz = Math.floor(z / RC);
     for (let i = cx - 1; i <= cx + 1; i++) for (let k = cz - 1; k <= cz + 1; k++) { const a = RG.get(i * 100003 + k); if (!a) continue; for (const p of a) { const d = Math.hypot(p.x - x, p.z - z); if (d < rdD) { rdD = d; rdP = p; } } } };
   // relief the height functions do not have: gullies on every slope, and on dry rock the steps of the strata — cliffs and ledges. Flat ground, shores and roads are left as designed.
@@ -1474,6 +1514,7 @@ export function buildTerrain(M) {
         h += (1 - Math.abs(2 * n - 1) - 0.55) * RL.gul * k * 2;
         if (RL.ter) { const st = RL.step * (0.8 + 0.4 * fbm(x / 700 + 3, z / 700, 2)), off = fbm(x / 260 + 9, z / 260, 2) * st, t = (h + off) / st, f = Math.floor(t); h = lerp(h, (f + sstep(0.3, 0.7, t - f)) * st - off, RL.ter * k); } } }
     if (rdP && rdD < rw + 30) h = lerp(rdP.h, h, sstep(rw + 2, rw + 30, rdD));
+    if (M.apronH) { const a = M.apronH(x, z); if (a > h) h = a; } /* the earth bank at each end of a bridge */
     return h;
   };
   const hs = new Float32Array(N1 * N1);

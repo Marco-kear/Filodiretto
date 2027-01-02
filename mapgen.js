@@ -54,14 +54,86 @@ function layoutCity(o) {
     for (const p of nodes) { const s = (p[0] - o.cx) * Math.cos(a) + (p[1] - o.cz) * Math.sin(a); if (s > bd) { bd = s; best = p; } }
     if (!best) continue; const L = rr(2200, 4200), ctrl = [best], hf = o.hf;
     if (hf) { // a road keeps to the lie of the land: at every stretch it takes the heading that climbs or drops least, without straying far from where it is going
-      let px = best[0], pz = best[1], hd = a, ph = hf(px, pz); const stp = L / 9;
-      for (let j = 1; j <= 9; j++) { let bb = hd, bc = 1e9; for (let q = -4; q <= 4; q++) { const b = hd + q * 0.17, x = px + Math.cos(b) * stp, z = pz + Math.sin(b) * stp, h = hf(x, z), dev = Math.abs(((b - a + 9.4248) % 6.2832) - 3.1416);
+      let px = best[0], pz = best[1], hd = a, ph = hf(px, pz); const stp = L / 9, RV = o.river || null; let over = false;
+      for (let j = 1; j <= 9; j++) { let bb = hd, bc = 1e9; const x0 = px, z0 = pz; for (let q = -4; q <= 4; q++) { const b = hd + q * 0.17, x = px + Math.cos(b) * stp, z = pz + Math.sin(b) * stp, h = hf(x, z), dev = Math.abs(((b - a + 9.4248) % 6.2832) - 3.1416);
           const c = Math.abs(h - ph) + Math.abs(hf(px + Math.cos(b) * stp * 0.5, pz + Math.sin(b) * stp * 0.5) - (h + ph) / 2) * 2 + dev * dev * 55 + Math.abs(q) * 3 + (o.wet && h < 1.5 ? 1e5 : 0); if (c < bc) { bc = c; bb = b; } }
-        hd = bb; px += Math.cos(hd) * stp + rr(-40, 40); pz += Math.sin(hd) * stp + rr(-40, 40); ph = hf(px, pz); ctrl.push([px, pz]); }
+        hd = bb; px += Math.cos(hd) * stp + rr(-40, 40); pz += Math.sin(hd) * stp + rr(-40, 40);
+        if (RV) { // a river is crossed at a bridge, squarely and only once: the road is led to the bridgehead, over, and away on the far bank
+          let hit = RV.side(x0, z0) !== RV.side(px, pz); for (let q = 1; q < 8 && !hit; q++) hit = RV.near(x0 + (px - x0) * q / 8, z0 + (pz - z0) * q / 8) < 6;
+          if (hit) { const c = over ? null : RV.cross(x0, z0, px, pz, ctrl[ctrl.length - 1]);
+            if (!c) { for (let q = j + 1; q <= 9; q++) { rr(-40, 40); rr(-40, 40); } break; } // a second time it stops short of the water (the dice are still thrown, so the other roads fall where they fell)
+            while (ctrl.length > 1 && (Math.hypot(ctrl[ctrl.length - 1][0] - c.a2[0], ctrl[ctrl.length - 1][1] - c.a2[1]) < 170 || RV.near(ctrl[ctrl.length - 1][0], ctrl[ctrl.length - 1][1]) < RV.near(c.a2[0], c.a2[1]) + 30)) ctrl.pop();
+            ctrl.push(c.a2, c.a, c.b, c.b2); px = c.b2[0]; pz = c.b2[1]; hd = Math.atan2(c.b2[1] - c.a2[1], c.b2[0] - c.a2[0]); over = true; ph = hf(px, pz); continue; } }
+        ph = hf(px, pz); ctrl.push([px, pz]); }
     } else for (let j = 1; j <= 5; j++) { const r = j / 5 * L, b = a + Math.sin(j * 1.7 + k) * 0.35; ctrl.push([best[0] + Math.cos(b) * r + rr(-120, 120), best[1] + Math.sin(b) * r + rr(-120, 120)]); }
     country.push(catmull(ctrl, 22));
   }
+  if (o.river && o.river.ensure) for (const c of o.river.ensure(nodes, country)) country.push(catmull(c, 22)); // a town on a river has its bridges, whichever way the roads happened to run
   return { blocks, streets, country };
+}
+/* ---------------- bridges: wherever a road runs over water with land on both banks ---------------- */
+// Each crossing is straightened (the road runs true from bank to bank) and a bridge is recorded for it: where it is, which way it runs,
+// how many spans, how high its deck. The terrain is then raised to the deck at both ends, and the spans are set in build().
+function planBridges(L, o, size) {
+  const BR = [], hf = o.height; if (!o.water || !hf || o.naval || o.bridges === false) return BR;
+  const lim = size / 2 - 150, OV = 12;
+  const gap = (pts, from) => { // the first stretch over water after point `from`, with dry road before and after it
+    let A = null, run = 0, wet = false, B = null, mn = 1e9, a0 = null;
+    for (let i = Math.max(1, from); i < pts.length; i++) { const p0 = pts[i - 1], p1 = pts[i], l = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), n = Math.max(1, Math.ceil(l / 6));
+      for (let q = i === Math.max(1, from) ? 0 : 1; q <= n; q++) { const x = p0[0] + (p1[0] - p0[0]) * q / n, z = p0[1] + (p1[1] - p0[1]) * q / n, h = hf(x, z);
+        if (h >= 1) { if (wet) { B = { x, z, i }; return a0 && mn < 0 ? { A: a0, B, mn } : { skip: i }; } A = { x, z, i: i - 1 }; run += l / n; }
+        else { if (!wet) { wet = true; a0 = A && run >= 24 ? A : null; mn = 1e9; } if (h < mn) mn = h; } } }
+    return null; };
+  const one = (pts, w) => { let from = 1, out = pts;
+    for (let guard = 0; guard < 8; guard++) { const g = gap(out, from); if (!g) break; if (g.skip !== undefined) { from = g.skip + 1; continue; }
+      const { A, B } = g, Lw = Math.hypot(B.x - A.x, B.z - A.z); let rest = 0; for (let i = B.i; i < out.length - 1 && rest < 30; i++) rest += Math.hypot(out[i + 1][0] - out[i][0], out[i + 1][1] - out[i][1]); rest += Math.hypot(out[B.i][0] - B.x, out[B.i][1] - B.z);
+      if (Lw < 10 || Lw > 470 || rest < 24 || Math.abs(A.x) > lim || Math.abs(A.z) > lim || Math.abs(B.x) > lim || Math.abs(B.z) > lim) { from = B.i + 1; continue; }
+      let dx = (B.x - A.x) / Lw, dz = (B.z - A.z) / Lw, cx = (A.x + B.x) / 2, cz = (A.z + B.z) / 2, Lb = Lw + 2 * OV;
+      // two roads that cross at the same place share the bridge; a second one that would cut through it has none
+      let b = null, clash = false; for (const q of BR) { const d = Math.hypot(q.x - cx, q.z - cz); if (d < 30 && Math.abs(q.dx * dx + q.dz * dz) > 0.96) { b = q; break; } if (d < (q.L + Lb) / 2 + 20) clash = true; }
+      if (!b && clash) { from = B.i + 1; continue; }
+      if (b) { const sg = b.dx * dx + b.dz * dz > 0 ? 1 : -1; dx = b.dx * sg; dz = b.dz * sg; cx = b.x; cz = b.z; Lb = b.L; }
+      else { const zs = clamp((w + 2) / 10, 1, 2.2), e0 = hf(cx - dx * Lb / 2, cz - dz * Lb / 2), e1 = hf(cx + dx * Lb / 2, cz + dz * Lb / 2), deckY = Math.max(3.6, Math.max(e0, e1) + 0.25);
+        if (deckY > 9.5 || e0 < 1 || e1 < 1 || hf(cx, cz) > 0.6 || hf(cx - dx * (Lb / 2 + 18), cz - dz * (Lb / 2 + 18)) < 1 || hf(cx + dx * (Lb / 2 + 18), cz + dz * (Lb / 2 + 18)) < 1) { from = B.i + 1; continue; } // banks too high for these piers, or no firm ground to land on (quays, sandbars): the road stops at the water as it did
+        const n = Math.max(1, Math.round(Lb / 30)), th = o.theme || 'arab', k = BR.length, style = th === 'euro' || th === 'alpine' ? [0, 2, 0, 1][k % 4] : th === 'siberia' || th === 'africa' ? [1, 2, 1][k % 3] : [2, 1, 2][k % 3]; // stone arches, a steel truss or concrete girders, as the country builds them
+        b = { x: cx, z: cz, dx, dz, L: Lb, n, sl: Lb / n, ov: OV, w, zs, hw: 7.2 * zs, dw: 6.3 * zs, deckY, style, top: [0.01, 0.06, 0.11][style], g: 0.05, ramp: 110, r2: (Lb / 2 + 130) ** 2, spans: [] }; BR.push(b); }
+      const E0 = [cx - dx * Lb / 2, cz - dz * Lb / 2], E1 = [cx + dx * Lb / 2, cz + dz * Lb / 2];
+      let jA = A.i; while (jA >= 0 && (out[jA][0] - E0[0]) * dx + (out[jA][1] - E0[1]) * dz > -6) jA--;
+      let jB = B.i; while (jB < out.length && (out[jB][0] - E1[0]) * dx + (out[jB][1] - E1[1]) * dz < 6) jB++;
+      const mid = [], m = Math.max(1, Math.round(Lb / 12)); for (let q = 1; q < m; q++) mid.push([E0[0] + dx * Lb * q / m, E0[1] + dz * Lb * q / m]);
+      const head = jA >= 0 ? out.slice(0, jA + 1) : [[E0[0] - dx * 24, E0[1] - dz * 24]], tail = jB < out.length ? out.slice(jB) : [[E1[0] + dx * 24, E1[1] + dz * 24]];
+      out = head.concat([E0], mid, [E1], tail); from = head.length + mid.length + 2; }
+    return out; };
+  for (let i = 0; i < (L.country || []).length; i++) L.country[i] = one(L.country[i], 8);
+  for (const s of L.streets || []) if (s.pts && s.pts.length > 1) s.pts = one(s.pts, s.w || 8);
+  // No road ends in the water. What no bridge carries stops on firm ground, short of the shore: the road is cut where it goes under,
+  // and each cut end is drawn back to ground a metre and a half above the water. Where a road ends like that is kept (L.ends): a landing stage goes there.
+  const dk = (x, z) => { for (const b of BR) { const rx = x - b.x, rz = z - b.z; if (Math.abs(rx * b.dx + rz * b.dz) <= b.L / 2 + 0.5 && Math.abs(rz * b.dx - rx * b.dz) < b.hw) return true; } return false; };
+  const firm = (p) => hf(p[0], p[1]) >= 1 || dk(p[0], p[1]), high = (p) => hf(p[0], p[1]) >= 1.5 || dk(p[0], p[1]), ends = L.ends = [];
+  const split = (pts, w) => { let any = false; for (const p of pts) if (!firm(p)) { any = true; break; } if (!any) return [pts];
+    const runs = []; let cur = [], head = false, wetBefore = false;
+    const close = (wetAfter) => { if (cur.length > 1) { let a = 0, b = cur.length - 1; if (head) while (a < b && !high(cur[a])) a++; if (wetAfter) while (b > a && !high(cur[b])) b--;
+        const r = cur.slice(a, b + 1); let len = 0; for (let i = 1; i < r.length; i++) len += Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]);
+        if (r.length > 1 && len >= 24) { runs.push(r); const n = r.length - 1; if (head) ends.push({ x: r[0][0], z: r[0][1], dx: r[0][0] - r[1][0], dz: r[0][1] - r[1][1], w }); if (wetAfter) ends.push({ x: r[n][0], z: r[n][1], dx: r[n][0] - r[n - 1][0], dz: r[n][1] - r[n - 1][1], w }); } }
+      cur = []; };
+    for (const p of pts) { if (firm(p)) { if (!cur.length) head = wetBefore; cur.push(p); wetBefore = false; } else { if (cur.length) close(true); wetBefore = true; } }
+    close(false); return runs; };
+  if (L.country) L.country = L.country.flatMap((c) => split(c, 8));
+  if (L.streets) L.streets = L.streets.flatMap((s) => { if (!s.pts || s.pts.length < 2) return [s]; const r = split(s.pts, s.w || 8); return r.length === 1 && r[0] === s.pts ? [s] : r.map((pts) => Object.assign({}, s, { pts })); });
+  for (const e of ends) { const l = Math.hypot(e.dx, e.dz) || 1; e.dx /= l; e.dz /= l; }
+  return BR;
+}
+// The spans, piers and abutments of each bridge: stone arches, a steel truss or concrete girders, as the country builds them.
+function buildBridges(BR, o) {
+  for (const b of BR) { const style = b.style; b.spans = [];
+    const ry = Math.atan2(-b.dz, b.dx), dy = b.deckY - 3.6, S = { sx: b.sl / 30, sy: 1, sz: b.zs, tag: 'bridge', hpMul: [2.2, 3, 3.4][style] }; // a bridge takes a lot of killing (some 900 points whatever it is built of): eight or so heavy shells on the same span, or three or four bombs or missiles; nothing lighter tells on it
+    for (let i = 0; i < b.n; i++) { const t = -b.L / 2 + b.sl * (i + 0.5), x = b.x + b.dx * t, z = b.z + b.dz * t;
+      const p = style === 0 ? addProp('span_arch', x, -6.5 + dy, z, ry, 1, S) : style === 1 ? addProp('span_truss', x, 2.2 + dy, z, ry, 1, S) : addProp('span_girder', x, 2.2 + dy, z, ry, 1, S);
+      b.spans.push({ p });
+      if (i > 0) addProp(style === 0 ? 'cutwater' : style === 1 ? 'pier_conc' : 'pier_twin', x - b.dx * b.sl / 2, -6.5 + dy, z - b.dz * b.sl / 2, ry, 1, { sx: 1, sy: 1, sz: b.zs, tag: 'bridge', hpMul: 4 }); }
+    if (style) for (const s of [-1, 1]) { const t = s * (b.L / 2 - 1.7); addProp('embank', b.x + b.dx * t, -2, b.z + b.dz * t, ry, 1, { sx: 3.4 / 1.4, sy: b.deckY - (style === 1 ? 1.4 : 2.4) + 2, sz: 14.8 * b.zs, tag: 'bridge', hpMul: 8 });
+      // a steel rail on either side of the road where it comes off the deck, up on its bank of earth
+      const lat = Math.max(b.w / 2, 4.7) + 1.5; for (const sd of [-1, 1]) for (let i = 0; i < 4; i++) { const tt = s * (b.L / 2 + 2.2 + 4 * i), x = b.x + b.dx * tt - b.dz * lat * sd, z = b.z + b.dz * tt + b.dx * lat * sd; if (H(x, z) > b.deckY - 1.6) addProp('guardrail', x, H(x, z), z, ry + (sd > 0 ? Math.PI : 0), 1, { tag: 'bridgehead' }); } } }
 }
 function paintCity(g, toPx, mpp, L, o) {
   for (const b of L.blocks) { const [ax, az] = toPx(b.x0 - 2, b.z0 - 2), [bx, bz] = toPx(b.x1 + 2, b.z1 + 2); g.fillStyle = b.t === 'park' ? '#6f7a48' : b.t === 'sport' ? '#6a7a4a' : o.yard || '#b2aa9c'; g.fillRect(ax, az, bx - ax, bz - az); }
@@ -489,9 +561,30 @@ function makeMap(o) {
     life: o.life, horizon: o.horizon, groundCol: o.ground, weatherDefault: o.weatherDefault, theme: o.theme || 'arab', naval: !!o.naval, seaDepth: o.seaDepth,
     height: o.height, relief: o.relief, noRelief: o.noRelief, alt: o.alt, treeline: o.treeline, forest: o.forest ?? ({ alpine: 0.52, euro: 0.46, siberia: 0.5, modern: 0.4 }[o.theme] || 0),
     focus: o.focus || { x: (o.cam.x + o.cam.lx) / 2, z: (o.cam.z + o.cam.lz) / 2, r: clamp(Math.hypot(o.cam.x - o.cam.lx, o.cam.z - o.cam.lz) * 0.5 + 500, 900, 2200) },
-    roads() { const L = this._L || { streets: [], country: [] }, flat = o.city.flat !== false; return [...(flat ? [] : L.streets), ...(L.country || []).map((c) => ({ pts: c, w: 8 })), ...(o.keep || [])]; },
+    roads() { const L = this._L || { streets: [], country: [] }, flat = o.city.flat !== false; return [...(flat ? [] : L.streets), ...(L.country || []).map((c) => ({ pts: c, w: 8 })), ...(o.keep || []),
+      ...(this._BR || []).map((b) => { const e = b.L / 2, r = e + b.ramp; return { pts: [[b.x - b.dx * r, b.z - b.dz * r], [b.x - b.dx * e, b.z - b.dz * e], [b.x + b.dx * e, b.z + b.dz * e], [b.x + b.dx * r, b.z + b.dz * r]], w: b.hw * 2, level: false }; })]; },
+    // bridges: the ground under a road is brought up to the deck at both ends (a ramp of earth), and left alone under the spans
+    bridges() { return this._BR || []; },
+    roadFix(x, z) { const B = this._BR; if (!B || !B.length) return null;
+      for (const b of B) { const rx = x - b.x, rz = z - b.z; if (rx * rx + rz * rz > b.r2) continue; const t = Math.abs(rx * b.dx + rz * b.dz), s = Math.abs(rz * b.dx - rx * b.dz), d = t - b.L / 2;
+        if (d > b.ramp || s > b.hw + 3 + Math.max(0, d) * 0.35) continue;
+        if (t < b.L / 2 - b.ov + 6 && s <= b.hw + 3) return { h: b.deckY, air: true };
+        return { h: Math.max(o.height(x, z), b.deckY + b.top - 0.08 - Math.max(0, d - 26) * b.g), air: false }; } /* level for a few metres before the deck, then the ramp */
+      return null; },
+    apronH(x, z) { const B = this._BR; let top = -1e9; if (!B) return top; // the bank of earth that carries the road up to each end of a bridge: level at the deck, then a gentle ramp; it slopes away at the sides and into the water under the first span
+      for (let i = 0; i < B.length; i++) { const b = B[i], rx = x - b.x, rz = z - b.z; if (rx * rx + rz * rz > b.r2) continue; const t = Math.abs(rx * b.dx + rz * b.dz), s = Math.abs(rz * b.dx - rx * b.dz), d = t - b.L / 2, e = b.L / 2 - b.ov - t;
+        if (d > b.ramp) continue; const h = b.deckY + b.top - 0.08 - Math.max(0, d - 26) * b.g - Math.max(0, e) * 0.45 - Math.max(0, s - b.hw - 10) * 0.25; if (h > top) top = h; }
+      return top; },
+    onDeck(x, z) { const B = this._BR; if (!B) return false; for (let i = 0; i < B.length; i++) { const b = B[i], rx = x - b.x, rz = z - b.z; if (rx * rx + rz * rz > b.r2) continue; if (Math.abs(rx * b.dx + rz * b.dz) < b.L / 2 - 0.5 && Math.abs(rz * b.dx - rx * b.dz) < b.hw) return true; } return false; },
+    rampAt(x, z) { const B = this._BR; let top = -1e9; if (!B) return top; // the last metres of road before a deck never lie lower than a gentle line down from it, whatever the ground does there
+      for (let i = 0; i < B.length; i++) { const b = B[i], rx = x - b.x, rz = z - b.z; if (rx * rx + rz * rz > b.r2) continue; const d = Math.abs(rx * b.dx + rz * b.dz) - b.L / 2; if (d < 0 || d > 18 || Math.abs(rz * b.dx - rx * b.dz) > b.w / 2 + 0.9) continue; const h = b.deckY + b.top - d * 0.045; if (h > top) top = h; }
+      return top; },
+    deckAt(x, z) { const B = this._BR; if (!B) return null; // the height of the roadway for whoever stands on a bridge; nothing where the span has fallen
+      for (let i = 0; i < B.length; i++) { const b = B[i], rx = x - b.x, rz = z - b.z; if (rx * rx + rz * rz > b.r2) continue; const t = rx * b.dx + rz * b.dz; if (Math.abs(t) > b.L / 2 || Math.abs(rz * b.dx - rx * b.dz) > b.hw) continue;
+        const sp = b.spans[Math.min(b.n - 1, Math.floor((t + b.L / 2) / b.sl))]; if (sp && sp.p && sp.p.st >= 2) continue; return b.deckY + (b.top ?? 0.05); } // a fallen span: unless another bridge has been laid across the gap, there is nothing to stand on
+      return null; },
     paint(g, TW, toPx, mpp) {
-      seed(o.seed); o.city.avoid = [o.cam.x, o.cam.z, 80]; o.city.hf = o.height; o.city.wet = !!o.water; this._L = layoutCity(o.city);
+      seed(o.seed); o.city.avoid = [o.cam.x, o.cam.z, 80]; o.city.hf = o.height; o.city.wet = !!o.water; if (o.city.river && o.city.river.reset) o.city.river.reset(); this._L = layoutCity(o.city); this._BR = planBridges(this._L, o, this.size);
       noisePaint(g, TW, 512, this.size, o.ground);
       const sc = document.createElement('canvas'); sc.width = sc.height = 256; const sg = sc.getContext('2d', { willReadFrequently: true }), snap = () => { sg.drawImage(g.canvas, 0, 0, 256, 256); return sg.getImageData(0, 0, 256, 256).data.slice(); }, bare = snap(); /* the ground before anything is laid on it */
       if (o.prePaint) o.prePaint(g, toPx, mpp, this._L);
@@ -510,7 +603,12 @@ function makeMap(o) {
       buildFarms(this._F || [], o.theme, cam);
       const extra = o.extra ? o.extra(G, { L, plazas, depots, streets, cam, ctx }) || {} : {};
       for (const c of L.country || []) { let run = []; const push = () => { if (run.length > 3) streets.push({ pts: run, w: 8, main: false, walk: false, dirt: o.theme === 'africa' || !!(o.country && o.country.mud) }); run = []; };
-        for (const [x, z] of c) { if (Math.abs(x) < this.size / 2 - 50 && Math.abs(z) < this.size / 2 - 50 && !(o.water && o.height(x, z) < 1)) run.push([x, z]); else push(); } push(); }
+        for (const [x, z] of c) { if (Math.abs(x) < this.size / 2 - 50 && Math.abs(z) < this.size / 2 - 50 && !(o.water && o.height(x, z) < 1 && !this.onDeck(x, z))) run.push([x, z]); else push(); } push(); }
+      buildBridges(this._BR || [], o);
+      { let nj = 0; for (const e of (this._L && this._L.ends) || []) { if (nj >= 8) break; // where a road ends at the shore there is a landing stage: the road leads somewhere
+          let t = 0; while (t < 46 && o.height(e.x + e.dx * t, e.z + e.dz * t) > 0.35) t += 2; if (t >= 46 || o.height(e.x + e.dx * (t + 9), e.z + e.dz * (t + 9)) > -0.3) continue;
+          const jx = e.x + e.dx * (t + 4.6), jz = e.z + e.dz * (t + 4.6); let near = false; for (const q of WLIST().PROPS) if (q.t.name === 'jetty' && Math.hypot(q.x - jx, q.z - jz) < 60) { near = true; break; } if (near) continue;
+          const jp = addProp('jetty', jx, 0.12, jz, Math.atan2(e.dx, e.dz), 1, { sx: 1.1 }); jp.box.y1 += 0.12 - jp.y; jp.y = 0.12; nj++; } }
       if (!o.rich) for (const c of L.country || []) { // villages strung along the country roads, houses facing the road on both sides
         for (let k = 0; k < 2; k++) { const i0 = Math.floor(c.length * (0.45 + k * 0.35)); for (let j = -9; j <= 9; j++) { const i = clamp(i0 + j, 1, c.length - 2), [x, z] = c[i], [px, pz] = c[i - 1], [nx, nz] = c[i + 1], dx = nx - px, dz = nz - pz, dl = Math.hypot(dx, dz) || 1, s = j % 2 ? 1 : -1, off = rr(12, 26);
           const hx = x - dz / dl * off * s, hz = z + dx / dl * off * s; if (o.water && o.height(hx, hz) < 1.5) continue; if (steepAt(hx, hz, 10) > 0.22) continue; if (Math.abs(hx) > this.size / 2 - 60 || Math.abs(hz) > this.size / 2 - 60) continue; if (rnd() < 0.25) continue;
@@ -1156,13 +1254,42 @@ export function customMap(P) {
   const relief = { piana: 0, colline: 1, montagne: 2 }[P.terrain] ?? 1, water = P.water || 'none';
   const riverU = (v) => R * 1.0 + 380 + 190 * Math.sin(v / 800 + sd) + 80 * Math.sin(v / 300 + 2 * sd), lakeC = [R + 760, (sd % 2 ? 1 : -1) * (R * 0.5 + 320)], lakeR = 430 + R * 0.25;
   const coastU = (v) => R + 520 + 260 * Math.sin(v / 1300 + sd) + 90 * Math.sin(v / 420);
+  // Bridges over the river. Every road that means to cross is led to a bridge set square to the stream; a bridge already standing within
+  // half a kilometre is used again. Where a bridge stands there is no ford: the gravel bar gives way to deep water under the spans.
+  const SITES = [], riverDu = (v) => 190 / 800 * Math.cos(v / 800 + sd) + 80 / 300 * Math.cos(v / 300 + 2 * sd), XZ = (u, v) => [u * ca - v * sa, u * sa + v * ca];
+  const bridged = (v) => { for (const q of SITES) if (Math.abs(q.v - v) < 240) return true; return false; };
+  const river = water !== 'fiume' ? null : {
+    reset() { SITES.length = 0; },
+    side(x, z) { const [u, v] = UV(x, z); return u > riverU(v) ? 1 : -1; },
+    near(x, z) { const [u, v] = UV(x, z); return Math.abs(u - riverU(v)) - 58; }, // metres to the water's edge
+    at(v, s0, hint) { // the bridge at v, for a road coming from bank s0: the points that lead it on, over and off
+      let site = null; for (const q of SITES) if (Math.abs(q.v - v) < 520 && (!site || Math.abs(q.v - v) < Math.abs(site.v - v))) site = q;
+      if (!site) { site = { v }; SITES.push(site); } v = site.v;
+      const u = riverU(v), du = riverDu(v), nl = Math.hypot(1, du), nu = -s0 / nl, nv = s0 * du / nl; // square to the stream, pointing at the far bank
+      let far = 210; if (hint) { const [hu, hv] = UV(hint[0], hint[1]); far = clamp(Math.abs((hu - u) * nu + (hv - v) * nv) - 50, 135, 210); }
+      const P = (d) => XZ(u + nu * d, v + nv * d); return { a2: P(-far), a: P(-100), b: P(100), b2: P(210), site }; },
+    cross(x0, z0, x1, z1, hint) { const s0 = this.side(x0, z0); let lo = 0, hi = 1; if (this.side(x1, z1) === s0) { const [u, v] = UV((x0 + x1) / 2, (z0 + z1) / 2); return this.at(v, s0, hint); }
+      for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (this.side(x0 + (x1 - x0) * m, z0 + (z1 - z0) * m) === s0) lo = m; else hi = m; }
+      return this.at(UV(x0 + (x1 - x0) * lo, z0 + (z1 - z0) * lo)[1], s0, hint); },
+    ensure(nodes, country) { const out = []; if (!nodes.length) return out; const want = B >= 1 ? 2 : 1;
+      for (let guard = 0; SITES.length < want && guard < 3; guard++) { // the place in front of the town farthest from the bridges there are
+        let bv = 0, bd = -1; for (const v of [0, -750, 750, -1350, 1350]) { const d = SITES.length ? Math.min(...SITES.map((q) => Math.abs(q.v - v))) : 1e6 - Math.abs(v); if (d > bd) { bd = d; bv = v; } }
+        if (bd < 620) break; const [cx, cz] = XZ(riverU(bv), bv); let best = null, bs = 1e9; for (const p of nodes) { const d = Math.hypot(p[0] - cx, p[1] - cz); if (d < bs) { bs = d; best = p; } }
+        const s0 = this.side(best[0], best[1]), c = this.at(bv, s0, best), ax = (c.b2[0] - c.a2[0]), az = (c.b2[1] - c.a2[1]), al = Math.hypot(ax, az) || 1;
+        // on the far bank it joins the nearest road there, or runs on into the country
+        let end = null, ed = 1300; for (const r of country) for (let i = 0; i < r.length; i += 4) { const q = r[i]; if (this.side(q[0], q[1]) === s0 || this.near(q[0], q[1]) < 90) continue; const d = Math.hypot(q[0] - c.b2[0], q[1] - c.b2[1]); if (d < ed && (q[0] - c.b2[0]) * ax + (q[1] - c.b2[1]) * az > 0) { ed = d; end = q; } }
+        const ctrl = [best]; if (Math.hypot(best[0] - c.a2[0], best[1] - c.a2[1]) > 420) ctrl.push([(best[0] + c.a2[0]) / 2, (best[1] + c.a2[1]) / 2]);
+        ctrl.push(c.a2, c.a, c.b, c.b2); if (end) { if (ed > 420) ctrl.push([(c.b2[0] + end[0]) / 2 + ax / al * 60, (c.b2[1] + end[1]) / 2 + az / al * 60]); ctrl.push(end); } else ctrl.push([c.b2[0] + ax / al * 420, c.b2[1] + az / al * 420], [c.b2[0] + ax / al * 800 - az / al * 120, c.b2[1] + az / al * 800 + ax / al * 120]);
+        out.push(ctrl); }
+      return out; },
+  };
   function height(x, z) {
     const d = Math.hypot(x, z), flat = sstep(R * 0.85, R * 1.5 + 500, d); let h = 2 + 4 * N(x, z, 1800);
     if (relief >= 1) h += (70 * N(x, z, 1600, 4) + 18 * N(x, z, 450, 3)) * flat;
     if (relief >= 2) { const r = 1 - Math.abs(2 * N(x * 0.6, z * 0.6, 3400, 3) - 1); h += (200 + 560 * N(x + 5000, z + 2000, 1400, 4) + 110 * r * r) * sstep(R + 600, R + 3000, d); } /* broad massifs that rise gently over a couple of kilometres, not walls */
     const [u, v] = UV(x, z);
     if (water === 'fiume') { const b = Math.abs(u - riverU(v)) - 58;
-      if (b < 0) { const fd = Math.abs((((v + sd * 37) % 1300) + 1300) % 1300 - 650), bed = b < -16 ? -6 : lerp(-6, 1, (b + 16) / 16); return fd < 40 ? lerp(0.62 + 0.1 * N(x * 9, z * 9, 60, 2), bed, sstep(20, 40, fd)) : bed; } /* ogni chilometro e poco più un guado: una barra di ghiaia a pelo d'acqua da una riva all'altra */
+      if (b < 0) { const fd = Math.abs((((v + sd * 37) % 1300) + 1300) % 1300 - 650), bed = b < -16 ? -6 : lerp(-6, 1, (b + 16) / 16); return fd < 40 && !bridged(v) ? lerp(0.62 + 0.1 * N(x * 9, z * 9, 60, 2), bed, sstep(20, 40, fd)) : bed; } /* ogni chilometro e poco più un guado: una barra di ghiaia a pelo d'acqua da una riva all'altra */
       h = 1 + (h - 1) * sstep(0, 240 + Math.max(0, h) * 2.5, b); }
     else if (water === 'lago') { const dl = Math.hypot(u - lakeC[0], v - lakeC[1]) - lakeR * (0.85 + 0.3 * N(u, v, 260, 2)); if (dl < -30) return Math.max(-14, -4 + dl * 0.04); if (dl < 0) return lerp(-4, 1.2, (dl + 30) / 30); h = 1.2 + (h - 1.2) * sstep(0, 200 + Math.max(0, h) * 2.5, dl); } /* the higher the ground, the longer the slope down to the shore: no cliffs round the water */
     else if (water === 'costa') { const c = u - coastU(v); if (c > 0) return Math.max(-60, 1 - c * 0.05); h = lerp(1.2, h, sstep(0, 260 + Math.max(0, h) * 2.5, -c)); }
@@ -1199,7 +1326,7 @@ export function customMap(P) {
     mission: { total: vehN, need: Math.ceil(vehN * 0.6), ammo: 14, maxActive: vehN > 12 ? 4 : 3, maxEsc: Math.max(3, Math.round(vehN * 0.4)), interval: [9, 16], types: RG.types, objs },
     arsenal: { tow: 20, javelin: 8, mg: 600, sniper: 40, agl: 120, rpg: 10, mortar: 20, howitzer: 10, cruise: 3, lgb: 2, cluster: 2 },
     life: { people: Math.round(civN), cars: Math.round(civN * 0.4), enemies: enemiesN, enemyNear: 250, enemyFar: R + 1800, pop: P.civ ? [150, 1400, 24000, 210000, 950000][B] * [0, 0.3, 1, 1.4][P.civ] : 1, groups: [0, 3, 7, 12][P.enemies ?? 1], groupFar: R + 2600 },
-    city: { cx: 0, cz: 0, R, blk: RG.blk, st: RG.st, ave: RG.ave, yard: RG.yard, sidewalk: RG.side, district, organic: true },
+    city: { cx: 0, cz: 0, R, blk: RG.blk, st: RG.st, ave: RG.ave, yard: RG.yard, sidewalk: RG.side, district, organic: true, river },
     height, ground, cam, depots: P.depot ? [[dep[0], dep[1], 50]] : [],
     hedge: { hedgeR: P.hedgeR || 3600, rich: true, hedgeK: P.hedge ?? 1 }, rich: true, lone: P.lone,
     country: { villages: P.vil ?? [0, 9, 10, 14, 18][B], trees: [0, 500, 1800, 3800, 7000][V], water: water !== 'none', fir: RG.fir && V >= 2, mud: RG.mud },

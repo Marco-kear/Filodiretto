@@ -13,7 +13,7 @@ import * as SVC from './services.js';
 import { makeWater, WAVES, WAKES, addWave, waveAmp, etaAt, depthAt, coastDist, shoal } from './water.js';
 import { buildNature } from './nature.js';
 import { initGround, groundTick, groundBlast, groundTread, GROUND } from './ground.js'; window.__GROUND = GROUND;
-import { buildRoads } from './roads.js';
+import { buildRoads, dropRoad } from './roads.js';
 import { dressTown, tidyWorld, onRoad, nearHouse, inClearing } from './town.js';
 import { initAir, updateAir } from './air.js';
 import { AIRT, initTraffic, updateTraffic, hitAir, damageAir, callRecon, makeAlly } from './traffic.js';
@@ -39,7 +39,7 @@ const S = {
   strikes: [], quakes: [], waves: [], expo: 0, arsenal: null, weapon: 'tow', free: false, focus: 900, focusT: 0, hp: 100, trigger: false, nades: [], depots: [], depotsDown: 0,
   weatherSel: (() => { try { return localStorage.getItem('filoguidato-meteo') || 'casuale'; } catch (e) { return 'casuale'; } })(), timeSel: (() => { try { return localStorage.getItem('filoguidato-ora') || 'casuale'; } catch (e) { return 'casuale'; } })(),
 };
-window.__G = { S, W, scene, camera, renderer, exHE: (...a) => exHE(...a), step: null, manual: false, veh: (type) => buildVehicle(type) }; window.__MK = MK; window.__POST = POST; Object.defineProperty(window, '__AIRT', { get: () => AIRT.list });
+window.__G = { S, W, scene, camera, renderer, exHE: (...a) => exHE(...a), milHit: (...a) => tacMilHit(...a), step: null, manual: false, veh: (type) => buildVehicle(type) }; window.__MK = MK; window.__POST = POST; Object.defineProperty(window, '__AIRT', { get: () => AIRT.list });
 
 /* ======================= paths & vehicles ======================= */
 class Path {
@@ -661,7 +661,7 @@ function mushroom(p, o) {
 }
 function digCrater(p, R, dk = 0.3, s = R / 3.2) { if (S.noCrater) { if (!S.noCrater.done) { S.noCrater.done = true; WORLD.scorch(p, 6.5); } return; } // sotto una carcassa resta solo il terreno bruciato
   if (S.noDig === p) return; // a penetrating bomb leaves its own hole, not a bowl
-  if (p.y - W.H(p.x, p.z) > 2.5 || (W.hasWater && W.H(p.x, p.z) < 0.2)) return;
+  if (p.y - W.H(p.x, p.z) > 2.5 || (W.hasWater && W.Hbed(p.x, p.z) < 0.2) || (W.onDeck && W.onDeck(p.x, p.z))) return; /* no bowl in the bed of the river under a bridge, nor in the deck itself */
   groundBlast(p.x, p.z, R * 1.3);
   const c = MK.crater(p.x, p.z, R, R * dk * rr(0.85, 1.15), 1); if (!c) return;
   craterThrow(p, R);
@@ -1714,7 +1714,7 @@ function streetFurniture(info) { // what stands along a real street: lights on a
   const cap = Q.ultra ? 4200 : Q.hi ? 2600 : Q.level === 'media' ? 1500 : 500, lk = (info.cam && info.cam.look) || info.cam || { x: 0, z: 0 }; let n = 0;
   const hsh = (a, b, c = 0) => { const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return s - Math.floor(s); }, BL = WORLD.LISTS().BLD;
   const G = new Map(); for (const b of BL) for (let gx = Math.floor(b.box.x0 / 60); gx <= Math.floor(b.box.x1 / 60); gx++) for (let gz = Math.floor(b.box.z0 / 60); gz <= Math.floor(b.box.z1 / 60); gz++) { const k = gx * 7919 + gz; let a = G.get(k); if (!a) G.set(k, (a = [])); a.push(b.box); }
-  const free = (x, z) => { if (W.hasWater && W.H(x, z) < 0.8) return false; const a = G.get(Math.floor(x / 60) * 7919 + Math.floor(z / 60)); if (a) for (const q of a) if (x > q.x0 - 0.8 && x < q.x1 + 0.8 && z > q.z0 - 0.8 && z < q.z1 + 0.8) return false; return true; };
+  const free = (x, z) => { if (W.hasWater && W.H(x, z) < 0.8) return false; if (W.onDeck && W.onDeck(x, z)) return false; const a = G.get(Math.floor(x / 60) * 7919 + Math.floor(z / 60)); if (a) for (const q of a) if (x > q.x0 - 0.8 && x < q.x1 + 0.8 && z > q.z0 - 0.8 && z < q.z1 + 0.8) return false; return true; };
   const put = (t, x, z, yaw, sc) => { if (n >= cap || !free(x, z)) return; WORLD.addProp(t, x, W.H(x, z), z, yaw, sc); n++; };
   const S2 = (info.streets || []).filter((s) => s.pts && s.pts.length > 1 && !s.dirt && s.w >= 9).map((s) => { const m = s.pts[Math.floor(s.pts.length / 2)]; return [Math.hypot(m[0] - lk.x, m[1] - lk.z), s]; }).sort((a, b) => a[0] - b[0]);
   for (const [, st] of S2) { if (n >= cap) break; const hw = st.w / 2, pts = st.pts; let acc = 0, k = 0;
@@ -1747,7 +1747,10 @@ function loadMap(id) {
     const dc = { alpine: [0.43, 0.39, 0.33], euro: [0.41, 0.37, 0.31], siberia: [0.46, 0.44, 0.41], modern: [0.47, 0.44, 0.4], africa: [0.6, 0.42, 0.3] }[th] || [0.62, 0.54, 0.4]; VDUST.value.setRGB(dc[0], dc[1], dc[2]); }
   applyEnv(M); setWeather(wk, MAP_WIND[M.id] ?? 3); S.weatherNow = wk; fireCond(); S.airPending = true; SAND.value = M.theme === 'arab' || ['oasi', 'notte', 'deserto'].includes(M.id) ? 1 : 0; S.devils = []; S.devilT = 5;
   seed(101);
-  const T = buildTerrain(M); const H0 = T.H; W.H0 = H0; W.deform = T.deform; W.paint = T.paint; W.paintFlush = T.flush; S.slides = []; W.H = (x, z) => H0(x, z) - MK.craterAt(x, z); W.groundY = M.groundY ? M.groundY.bind(M) : null; W.grid = new Grid(40);
+  const T = buildTerrain(M); const H0 = T.H; W.H0 = H0; W.deform = T.deform; W.paint = T.paint; W.paintFlush = T.flush; S.slides = []; W.Hbed = (x, z) => H0(x, z) - MK.craterAt(x, z); W.groundY = M.groundY ? M.groundY.bind(M) : null; W.grid = new Grid(40);
+  { // a bridge deck is ground for whoever stands on it: men, vehicles, shells, tracks. Under it the river bed is still there (W.Hbed)
+    const BR = M.bridges ? M.bridges() : [], live = !!M.deckAt && (BR.length > 0 || (!!M.water && S.mode !== 'menu')); W.bridges = BR; W.onDeck = live ? (x, z) => M.onDeck(x, z) : null; // with water on the map a bridge may yet be thrown across it
+    W.H = live ? (x, z) => { const g = H0(x, z) - MK.craterAt(x, z), d = M.deckAt(x, z); if (d !== null) return d > g ? d : g; const r = M.rampAt(x, z); return r > g ? r : g; } : W.Hbed; }
   W.group = new THREE.Group(); W.group.add(T.mesh); W.tmesh = T.mesh;
   W.hasWater = M.id === 'fiume' || !!M.water;
   if (W.hasWater) { const wn = tex('waterN'); wn.wrapS = wn.wrapT = THREE.RepeatWrapping; waterMesh = makeWater(M, H0); W.group.add(waterMesh); } else waterMesh = null;
@@ -1759,9 +1762,20 @@ function loadMap(id) {
   if (S.mode !== 'menu') { try { info.town = dressTown(info, M); } catch (e) { console.error('town', e); } } // the lots round the houses, and a way in to every one of them
   streetFurniture(info);
   try { info.tidied = tidyWorld(info); } catch (e) { console.error('tidy', e); }
+  try { // built-up ground: where the houses stand there are no fields. The mask is made now that every building is in its place
+    const th = M.theme || 'arab', P = { euro: [0.8, 0.2, 0.3, 0.1, 0.5, 0.47, 0.41], modern: [0.8, 0.19, 0.3, 0.11, 0.47, 0.46, 0.44], alpine: [0.75, 0.2, 0.31, 0.11, 0.48, 0.46, 0.42], siberia: [0.55, 0.23, 0.26, 0.12, 0.33, 0.28, 0.21], africa: [0.7, 0.42, 0.29, 0.17, 0.36, 0.26, 0.17] }[th] || [0, 0.5, 0.42, 0.3, 0.46, 0.39, 0.29];
+    ENG.SETTLE.k.value.set(P[0], Q.hi ? 3.2 : Q.level === 'media' ? 4.2 : 0, th === 'africa' ? 0.5 : 1, 0); ENG.SETTLE.yard.value.setRGB(P[1], P[2], P[3]); ENG.SETTLE.apron.value.setRGB(P[4], P[5], P[6]);
+    const boxes = []; for (const b of WORLD.LISTS().BLD) if (b.box && !b.parentB) boxes.push(b.box);
+    info.settled = ENG.buildSettle(M.size || 12000, boxes, Q.hi ? 2048 : Q.level === 'media' ? 1024 : 512);
+  } catch (e) { console.error('settle', e); }
   WORLD.finalize(W.group); { const lk = (info.cam && info.cam.look) || info.cam || { x: 0, z: 0 }; WORLD.buildDetails(W.group, lk.x, lk.z); } indexWater(); buildWires(info);
   if (info.craters) for (const [x, z, R, D] of info.craters) if (!(W.hasWater && W.H0(x, z) < 0.5)) MK.crater(x, z, R, D, rr(0.4, 1));
   if (info.ruins) for (const [b, k] of info.ruins) WORLD.ruinBuilding(b, k);
+  if (info.streets && W.hasWater) { // whatever laid a road, it does not run on into the water: it is cut there, unless a bridge carries it
+    const wet = (p) => W.Hbed(p[0], p[1]) < 0.8 && !(W.onDeck && W.onDeck(p[0], p[1])), out = []; let cutN = 0;
+    for (const s of info.streets) { if (!s.pts || s.pts.length < 2 || !s.pts.some(wet)) { out.push(s); continue; } cutN++; let cur = []; const flush = () => { if (cur.length > 1) { let len = 0; for (let i = 1; i < cur.length; i++) len += Math.hypot(cur[i][0] - cur[i - 1][0], cur[i][1] - cur[i - 1][1]); if (len >= 12) out.push(Object.assign({}, s, { pts: cur })); } cur = []; };
+      for (const p of s.pts) { if (wet(p)) flush(); else cur.push(p); } flush(); }
+    info.streets = out; info.wetCut = cutN; }
   if (info.streets) buildRoads(W.group, info.streets.concat(info.patches || []).filter((s) => s.pts && s.pts.length > 1));
   S.depots = G.depots || []; S.depotsDown = 0;
   if (info.plights && info.plights.length) streetGlow(info.plights, W.group);
@@ -3591,10 +3605,10 @@ requestAnimationFrame(frame);
 // ricavata dal mondo 3D; qui ogni pedina diventa un mezzo vero, una squadra di soldati, un elicottero, e ogni colpo un'esplosione vera.
 // Dall'alto si comanda come in Caposaldo; con «Mirino» si entra in una pedina e si spara di persona con le armi di Filoguidato.
 const TCOL = ['#5aa8ff', '#ff6a4a'], TGLYPH = { cmd: 'CMD', sup: 'RIF', med: 'SAN', inf: 'FUC', at: 'CC', rec: 'ESP', ifv: 'BLI', tank: 'CAR', heavy: 'C.P', mort: 'MOR', how: 'OBI', mlrs: 'LR', aa: 'CA', heli: 'ELI', jet: 'JET',
-  snp: 'TIR', mpd: 'MSP', apc: 'TRA', lt: 'C.L', atv: 'CAC', rad: 'RAD', cram: 'C-R', sam: 'SAM', abm: 'ABM', tbm: 'BAL', cru: 'CRO', irbm: 'STR', eng: 'GEN', dig: 'SCA', dep: 'DEP',
+  snp: 'TIR', mpd: 'MSP', apc: 'TRA', lt: 'C.L', atv: 'CAC', rad: 'RAD', cram: 'C-R', sam: 'SAM', abm: 'ABM', tbm: 'BAL', cru: 'CRO', irbm: 'STR', eng: 'GEN', dig: 'SCA', brg: 'PON', dep: 'DEP',
   mnl: 'MIN', obs: 'OST', mcl: 'SMI', tos: 'TOS' };
 const TMODEL = { cmd: 'apc', sup: 'truck', med: 'truck', rec: 'jeep', ifv: 'apc', tank: 'tank', heavy: 'tank', mort: 'truck', how: 'tank', mlrs: 'truck', aa: 'apc',
-  apc: 'apc', lt: 'tank', atv: 'apc', rad: 'truck', cram: 'apc', sam: 'truck', abm: 'truck', tbm: 'truck', cru: 'truck', irbm: 'truck', eng: 'tank', dig: 'truck', mnl: 'truck', obs: 'truck', mcl: 'tank', tos: 'tank' };
+  apc: 'apc', lt: 'tank', atv: 'apc', rad: 'truck', cram: 'apc', sam: 'truck', abm: 'truck', tbm: 'truck', cru: 'truck', irbm: 'truck', eng: 'tank', dig: 'truck', brg: 'truck', mnl: 'truck', obs: 'truck', mcl: 'tank', tos: 'tank' };
 Object.assign(TMODEL, { ifv: 'tank', aa: 'tank' }); // cingolati: Bradley, BMP-3, Gepard, Tunguska
 // Colori e mimetiche vere: verde NATO a tre toni, verde scuro russo, quadretti cinesi; sabbia per tutti nelle mappe aride.
 const TFAC = [{ paint: 0x5c6648, dry: 0xbba77e, vsk: 5, outfit: [['#6d7458', '#646c52'], ['#5c634a', '#626a50'], ['#3c4332', '#42493c']] },
@@ -3660,7 +3674,7 @@ function tacBuildMap() {
   for (const s of S.info.streets || []) if (s.pts && s.pts.length > 1) roads.push({ pts: s.pts.map((q) => (Array.isArray(q) ? q : [q.x, q.z])), w: s.w || 8, dirt: !!s.dirt });
   for (const p of WORLD.LISTS().PROPS) { if (!p.t || p.hp <= 0) continue; if (p.t.veg) trees.push([p.x, p.z, 'tree', p.box ? p.box.y1 - p.box.y0 : 11]); else if (p.t.name === 'bush') trees.push([p.x, p.z, 'bush', 2.4]); else if (p.t.name === 'hedge') { const c = Math.cos(p.ry) * 2.4, sn = -Math.sin(p.ry) * 2.4; trees.push([p.x + c, p.z + sn, 'bush', 2.4], [p.x - c, p.z - sn, 'bush', 2.4]); } }
   const blds = all.filter((b) => !b.parentB && b.st !== 'gone' && b.st !== 'sinking').map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, floors: b.floors, ref: b }));
-  const M = TG.buildFromWorld({ W: Wf, H: Hf, X0, Z0, ground: (x, z) => W.H(x, z), water: (x, z) => !!W.hasWater && W.H(x, z) < 0.4, forest: S.M.forest > 0 && FOREST.at ? (x, z) => FOREST.at(x, z) : null, blds, roads, trees, rnd });
+  const M = TG.buildFromWorld({ W: Wf, H: Hf, X0, Z0, ground: (x, z) => W.H(x, z), water: (x, z) => !!W.hasWater && W.Hbed(x, z) < 0.4, bridges: (W.bridges || []).map((b) => ({ ax: b.x - b.dx * b.L / 2, az: b.z - b.dz * b.L / 2, bx: b.x + b.dx * b.L / 2, bz: b.z + b.dz * b.L / 2, w: b.w, road: 4.8 * b.zs, walk: 6.0 * b.zs, n: b.n, ref: b })), forest: S.M.forest > 0 && FOREST.at ? (x, z) => FOREST.at(x, z) : null, blds, roads, trees, rnd });
   M.bAt = new Int32Array(M.gw * M.gh).fill(-1); for (const b of M.buildings) for (const k of b.cells) M.bAt[k] = b.i;
   return M;
 }
@@ -3833,6 +3847,9 @@ function tacKit(v, type, fi = 0) {
     add(o, box(0.2, 0.25, 1.7), DK, -1.2, 0.95, 3.6); add(o, box(0.2, 0.25, 1.7), DK, 1.2, 0.95, 3.6); add(o, box(2.2, 0.9, 1.6), MATK, 0, 2.0, -2.4);
   } else if (type === 'eng') { tu.visible = false; add(o, box(3.8, 1.1, 0.28), MATK, 0, 0.75, 4.1, 0.15); for (const x of [-1.2, 1.2]) add(o, box(0.2, 0.2, 1.4), DK, x, 0.9, 3.4);
     add(o, box(2.2, 0.9, 2.4), MATK, 0, 2.0, -0.6); add(o, box(0.3, 0.3, 4.5), MATK, 0.9, 3.0, -0.4, -0.35, 0.3); add(o, box(0.7, 0.6, 0.5), DK, 1.5, 2.2, 1.9);
+  } else if (type === 'brg') { // pontieri: sul pianale due elementi del ponte ripiegati uno sull'altro, la barca da lavoro dietro
+    for (const [y, k] of [[2.15, 1], [3.0, 0.94]]) { add(o, box(2.5 * k, 0.72, 5.6), MATK, 0, y, -1.5); for (const sx of [-1, 1]) add(o, box(0.14, 0.78, 5.7), DK, sx * 1.26 * k, y, -1.5); add(o, box(2.3 * k, 0.5, 0.5), MATK, 0, y - 0.1, 1.55, 0.6); }
+    add(o, box(1.5, 0.5, 2.6), DK, 0, 3.75, -1.9); add(o, box(0.2, 1.9, 0.2), DK, -1.15, 2.5, 1.4); add(o, box(0.2, 1.9, 0.2), DK, 1.15, 2.5, 1.4);
   } else if (type === 'dig') { const Y = stdMat(0xc9a227, 0.7), g = new THREE.Group(); g.position.set(0, 1.9, -1.6); o.add(g); o.userData.arm = g;
     add(g, box(2.2, 1.6, 2.2), Y, 0, 0.8, 0); add(g, box(1.6, 0.8, 0.05), MAT.glass, 0, 1.1, 1.12); add(g, box(0.35, 0.4, 4.2), Y, 0.5, 2.2, 1.8, -0.6); add(g, box(0.3, 0.3, 2.6), Y, 0.5, 2.6, 4.4, 0.9); add(g, box(0.9, 0.7, 0.6), DK, 0.5, 1.6, 5.1);
   } else if (type === 'mlrs') { if (RU) tubes(o, 10, 4, 2.2, 0.9, 3.0, 0, 2.6, -1.7, -0.22); else { tubes(o, 3, 2, 2.4, 1.15, 4.0, 0, 2.55, -1.3, -0.14); add(o, box(2.5, 0.25, 4.2), MATK, 0, 1.85, -1.3); }
@@ -4171,6 +4188,7 @@ function tacFx() {
       if (!(p.x === p.x && p.y === p.y && p.z === p.z && s === s)) { window.__nan = { f: Object.assign({}, f), roof, p: p.toArray(), s }; S.tacNoLife = false; TC.simFx = false; continue; }
       exHE(p, s, roof ? 'bld' : wet ? 'water' : 'ground'); if (roof && d < 2500) for (let i = 0; i < Math.min(14, 4 + 5 * s); i++) { rdir(_v); WORLD.spawnDebris(new V3(p.x + _v.x, p.y + 0.4, p.z + _v.z), new V3(rr(0.2, 0.6), rr(0.1, 0.3), rr(0.2, 0.6)), new V3(_v.x * rr(4, 14), rr(4, 12), _v.z * rr(4, 14)), new V3(rr(-8, 8), rr(-8, 8), rr(-8, 8)), new THREE.Color(pick([0x9a4a36, 0x8a8478, 0xb0a898, 0x6a4a3a])), { trail: rnd() < 0.3 }); } // tegole e calcinacci
       if (f.r >= 7 && f.wk !== 'mine') tacShock(p, f.r);
+      if (f.r >= 14 && TC.mil && TC.mil.length) tacMilHit(p, f.r);
       if (f.r >= 36) WORLD.blast(p, f.r * 0.32, { power: f.r / 42 }); else if (f.r >= 18) WORLD.blast(p, 3 + f.r * 0.12, { power: 0.6 }); else if (f.r >= 7 && f.wk !== 'mine') WORLD.blast(p, 2.2, { power: 0.35 });
       S.tacNoLife = false; TC.simFx = false; if (d < 6000) sfxBoom(d, f.r >= 55, Math.min(2, f.r / 30));
     } else if (f.k === 'hit') tacHitFx(f, p, d);
@@ -4202,6 +4220,8 @@ function tacEvents() {
       case 'trcol': tacTrenchDeep(e.t, true); if (!e.fix && e.t.side === me && tacRate('trc', 6)) tacFeed(e.blk ? 'Un tratto di trincea è crollato: va riscavato («Ripara trincee»)' : 'Trincea colpita: le pareti franano', 'bad', 4); break;
       case 'trfix': tacTrenchDeep(e.t, true); if (e.t.side === me && tacRate('trf', 6)) tacFeed('Trincea rimessa a posto', 'good', 3); break;
       case 'obs': tacObsAdd(e.i, e.kind); break;
+      case 'bridge': if (tacRate('brg', 4)) tacFeed('Una campata del ponte è crollata: di lì non si passa più', 'bad', 6); break;
+      case 'fell': if (e.u.side === me) tacFeed(`${nm(e.u)} è caduto con il ponte`, 'bad', 5); break;
       case 'obsclr': tacObsDel(e.i); if (e.how === 'crush' && camera.position.distanceTo(tW(e.x, e.y)) < 800) click(260, 0.06, 0.15); break;
       case 'minelay': if (e.side === me) tacMineShow(e.i, false); break;
       case 'minekn': if (e.side === me) tacMineShow(e.i, true); break;
@@ -4229,7 +4249,10 @@ function tacEvents() {
       case 'clrdone': if (e.u.side === me) tacFeed('Macerie sgomberate: il passaggio è aperto', 'good', 4); break;
       case 'blocked': if (e.u.side === me && tacRate('blk', 8)) tacFeed(`${nm(e.u)}: strada bloccata dalle macerie, cerca un altro passaggio (serve il genio sgombero)`, '', 4); break;
       case 'workstart': if (e.wk.side === me) tacFeed('L’escavatore comincia a scavare', 'info', 3); break;
-      case 'workdone': if (e.wk.side === me) tacFeed(e.wk.k === 'tr' ? `Trincea finita: ${Math.round(e.wk.L)} m. «Entra in trincea» per occuparla` : e.wk.k === 'mn' ? `Fascia minata posata: ${e.wk.n} tratti${e.short ? ' (mine finite)' : ''}` : e.wk.k === 'ob' ? `${e.wk.kind === 'teeth' ? 'Denti di drago' : 'Filo spinato'}: ${e.wk.n * 10} m posati${e.short ? ' (materiale finito)' : ''}` : e.wk.k === 'fix' ? 'Trincee riparate' : 'Bunker finito', 'good', 5); break;
+      case 'workdone': if (e.wk.side === me) tacFeed(e.wk.k === 'tr' ? `Trincea finita: ${Math.round(e.wk.L)} m. «Entra in trincea» per occuparla` : e.wk.k === 'mn' ? `Fascia minata posata: ${e.wk.n} tratti${e.short ? ' (mine finite)' : ''}` : e.wk.k === 'ob' ? `${e.wk.kind === 'teeth' ? 'Denti di drago' : 'Filo spinato'}: ${e.wk.n * 10} m posati${e.short ? ' (materiale finito)' : ''}` : e.wk.k === 'fix' ? 'Trincee riparate' : e.wk.k === 'br' ? `Ponte militare pronto: ${Math.round(e.wk.L)} m, ci passano fanti e mezzi` : 'Bunker finito', 'good', 5); break;
+      case 'mbstart': tacMilStart(e.wk); if (e.wk.side === me) tacFeed('I pontieri mettono in acqua gli elementi del ponte', 'info', 4); break;
+      case 'mbridge': tacMilDone(e.wk, e.b); break;
+      case 'mbcancel': tacMilDrop(e.wk); if (e.wk.side === me) tacFeed('Ponte militare lasciato a metà: gli elementi sono persi', 'bad', 5); break;
       case 'dismount': if (e.u.side === me && tacRate('dm', 4)) tacFeed(`${nm(e.u)}: a piedi`, '', 2.5); break;
       case 'mount': if (e.u.side === me && tacRate('mt', 4)) tacFeed(`${nm(e.u)}: sul mezzo`, '', 2.5); break;
       case 'flank': if (e.u.side === me && tacRate('fk', 6)) tacFeed(`${nm(e.u)}: metà squadra aggira il nemico, l’altra lo tiene inchiodato`, 'info', 4); break;
@@ -4454,7 +4477,7 @@ function tacTrVis() {
 }
 // ---------- schieramento personalizzato ----------
 const tacDeckKey = (fi) => 'filoguidato.deck.' + fi;
-function tacDeckLoad(fi) { try { const a = JSON.parse(localStorage.getItem(tacDeckKey(fi)) || 'null'); if (a) return TG.fitDeck(fi, a); } catch (e) {} return Object.assign({}, TG.deckOf(fi, 'mec').a); }
+function tacDeckLoad(fi) { try { const a = JSON.parse(localStorage.getItem(tacDeckKey(fi)) || 'null'); if (a) { if (a.brg === undefined) a.brg = 1; /* a deck saved before the bridging unit existed gets one */ return TG.fitDeck(fi, a); } } catch (e) {} return Object.assign({}, TG.deckOf(fi, 'mec').a); }
 function tacDeckGet(fi, id) { return id === 'custom' ? { id: 'custom', name: 'Personalizzato', desc: 'Lo schieramento che hai composto tu.', strikes: 10, a: tacDeckLoad(fi) } : TG.deckOf(fi, id); }
 function tacDeckRender() {
   const fi = TCFG.fac, D = TG.facDefs(fi), a = TC_DECK || (TC_DECK = tacDeckLoad(fi)), val = TG.deckValue(fi, a), el = tq('#tdeck'); if (!el) return;
@@ -4507,6 +4530,7 @@ function tacInfo(u) {
   { const va = TG.vantage(S2, u); if (d.kind !== 'air' && Math.abs(va) >= 8) ex += `<br>${va > 0 ? `Posizione dominante: ${Math.round(va)} m sopra il terreno attorno, vede più lontano` : `In una conca: ${Math.round(-va)} m sotto il terreno attorno, vede meno`}`; }
   if (d.miner) ex += `<br>Mine a bordo: ${u.mst} tratti${u.job ? ' · sta posando' : ' · «Posa mine» e disegna la fascia'}`;
   if (d.layer) ex += `<br>Materiale: ${u.lay} tratti${u.job ? ' · sta posando' : ' · «Denti di drago» o «Filo spinato»'}`;
+  if (d.bridger) ex += `<br>Materiale da ponte: ${Math.round(u.pont)} m${u.job && u.job.k === 'br' ? (u.job.on ? ` · monta il ponte: ${Math.round(u.job.prog / u.job.need * 100)}%` : ' · va alla riva') : ''}`;
   if (d.mcl) ex += `<br>${u.swp ? 'Sta bonificando' : 'Le mine non lo fermano: apre un varco dove passa'} · mine nemiche scoperte: ${[...S2.mines.values()].filter((m) => m.kn && m.side !== u.side).length}`;
   if (u.tr && u.tr.col > 0) ex += `<br><b style="color:#ff8a6a">Trincea franata al ${Math.round(u.tr.col * 100)}%</b>: ripara poco; la squadra la rimette a posto quando non è sotto il fuoco`;
   if (u.wire) ex += `<br>Stende il filo spinato: ${Math.round(u.wire.t / 45 * 100)}%`;
@@ -4524,7 +4548,7 @@ function tacBar(force) {
   if (!TC) return; const S2 = TC.S, box = tq('#tbar'), arr = [...TC.sel].filter((u) => u.alive), n = arr.length;
   const ind = arr.some((u) => u.d.w[0] && u.d.w[0].ind), mort = arr.some((u) => u.type === 'mort'), hold = n > 0 && arr.every((u) => u.hold), gar = arr.some((u) => u.inb);
   const foot = arr.filter((u) => u.d.kind === 'inf' && !u.inb), digging = foot.some((u) => u.dig), one = n === 1 && TWEAP[arr[0].type];
-  const key = [S2.phase, n, TC.mode, TC.tap, ind, mort, hold, gar, foot.length, digging, TC.sheet, TC.strike, !!one, TC.scope ? 'sc' + S.zoom + !!TC.scope.u.mnt + TC.scope.keys.length : '', arr.filter((u) => u.cb).length, S2.autoSup[TC.me], arr.filter((u) => u.ride).length, arr.filter((u) => u.callT).length, (TC.draw || []).length, S2.trenches.length, TC.drawKind, arr.filter((u) => u.wire).length, foot.map((u) => (u.tr ? u.tr.lvl : 0)).join(''), S2.trenches.some((t) => t.col > 0)].join();
+  const key = [S2.phase, n, TC.mode, TC.tap, ind, mort, hold, gar, arr.some((u) => u.d.bridger), foot.length, digging, TC.sheet, TC.strike, !!one, TC.scope ? 'sc' + S.zoom + !!TC.scope.u.mnt + TC.scope.keys.length : '', arr.filter((u) => u.cb).length, S2.autoSup[TC.me], arr.filter((u) => u.ride).length, arr.filter((u) => u.callT).length, (TC.draw || []).length, S2.trenches.length, TC.drawKind, arr.filter((u) => u.wire).length, foot.map((u) => (u.tr ? u.tr.lvl : 0)).join(''), S2.trenches.some((t) => t.col > 0)].join();
   if (key === TC.barKey && !force) return; TC.barKey = key; box.textContent = '';
   if (TC.scope) { const sc = TC.scope, u = sc.u; box.append(tacMk('Torna al comando', 'go', tacScopeExit)); if (sc.arty) return;
     if (sc.keys.length) box.append(tacMk(S.zoom ? 'Terza persona' : 'Mirino', '', () => setZoom(!S.zoom)));
@@ -4549,13 +4573,14 @@ function tacBar(force) {
       box.append(tacMk(L >= 15 ? `${lab} (${Math.round(L)} m)` : 'Tocca i punti del tracciato', L >= 15 ? 'go' : '', () => { if (tacDrawLen() < 15) return; const u = arr.find((q) => (dk === 'trench' ? q.d.digger : dk === 'mines' ? q.d.miner : q.d.layer));
         const e = !u ? 'Seleziona il mezzo giusto' : dk === 'trench' ? TG.orderDigTrench(S2, u, TC.draw) : dk === 'mines' ? TG.orderMines(S2, u, TC.draw) : TG.orderObstacle(S2, u, TC.draw, dk); if (e) toast(e, 'bad'); else { u.manT = S2.t; tacFeed('Il mezzo va al tracciato e comincia il lavoro', 'good', 3); } TC.draw = []; TC.tap = 'order'; tacDrawUpdate(); }),
         tacMk('Togli l’ultimo', '', () => { TC.draw.pop(); tacDrawUpdate(); }), tacMk('Annulla', '', () => { TC.draw = []; TC.tap = 'order'; tacDrawUpdate(); })); return; }
-    if (TC.tap === 'bunker' || TC.tap === 'clear' || TC.tap === 'sweep') { box.textContent = ''; box.append(tacMk(TC.tap === 'bunker' ? 'Tocca dove costruire il bunker' : TC.tap === 'sweep' ? 'Tocca la zona da bonificare' : 'Tocca macerie o ostacoli da togliere', 'on', () => {}), tacMk('Annulla', '', () => { TC.tap = 'order'; })); return; }
+    if (TC.tap === 'bunker' || TC.tap === 'clear' || TC.tap === 'sweep' || TC.tap === 'bridge') { box.textContent = ''; box.append(tacMk(TC.tap === 'bunker' ? 'Tocca dove costruire il bunker' : TC.tap === 'sweep' ? 'Tocca la zona da bonificare' : TC.tap === 'bridge' ? 'Tocca l’acqua dove gettare il ponte' : 'Tocca macerie o ostacoli da togliere', 'on', () => {}), tacMk('Annulla', '', () => { TC.tap = 'order'; })); return; }
     const rid = arr.filter((u) => u.ride), walk = arr.filter((u) => u.d.kind === 'inf' && !u.ride && !u.inb && !u.callT), dg = arr.find((u) => u.d.digger), cl = arr.find((u) => u.d.clr);
     if (rid.length) box.append(tacMk('Scendi a piedi', 'warn', () => { TG.orderDismount(S2, rid); }));
     if (walk.length) box.append(tacMk('Sali sui mezzi', '', () => { const n = TG.orderMount(S2, walk); if (n) tacFeed(`Mezzi in arrivo per ${n} ${n === 1 ? 'squadra' : 'squadre'}: 10-18 s`, 'info', 3); }));
     if (arr.some((u) => u.d.kind === 'inf' && !u.inb)) box.append(tacMk('Entra negli edifici', '', () => { const n = TG.orderEnterNear(S2, arr); if (!n) toast('Nessun edificio libero entro 400 m', '', 2200); else tacFeed(`${n} ${n === 1 ? 'squadra entra' : 'squadre entrano'} negli edifici vicini`, 'info', 3); }));
     if (arr.some((u) => u.d.kind === 'inf') && S2.trenches.some((t) => t.lvl > 1 && !t.occ)) box.append(tacMk('Entra in trincea', '', () => { const n = TG.orderTrenchIn(S2, arr); if (!n) toast('Nessuna trincea libera entro 450 m', '', 2200); }));
     const draw = (kind, msg) => { TC.tap = 'draw'; TC.drawKind = kind; TC.draw = []; toast(msg, '', 3200); }, broken = S2.trenches.some((t) => t.col > 0 && t.side === TC.me);
+    if (arr.some((u) => u.d.bridger)) box.append(tacMk('Getta ponte', 'warn', () => { TC.tap = 'bridge'; toast('Tocca il fiume nel punto da attraversare: il mezzo va alla riva e monta il ponte (fino a 220 m)', '', 3600); }));
     if (dg) box.append(tacMk('Disegna trincea', 'warn', () => draw('trench', 'Tocca il terreno punto per punto: la linea gialla è la trincea (fino a 400 m)')), tacMk('Bunker', '', () => { TC.tap = 'bunker'; }));
     if ((dg || arr.some((u) => u.d.kind === 'inf')) && broken) box.append(tacMk('Ripara trincee', 'warn', () => { const n = TG.orderFix(S2, arr); if (!n) toast('Nessuna trincea danneggiata a portata', '', 2200); else tacFeed('Si va a riparare le trincee franate: l’escavatore in pochi secondi, le squadre a mano in un minuto e più', 'info', 5); }));
     const ob = arr.find((u) => u.d.layer), mn = arr.find((u) => u.d.miner), mc = arr.find((u) => u.d.mcl);
@@ -4648,6 +4673,7 @@ function tacTap(px, py) {
   }
   if (tacAimMode()) { if (!r) return; const w = tW(x, y); S.map.x = w.x; S.map.z = w.z; click(1600, 0.02, 0.1); return; } // il mirino va dove tocchi; si spara col tasto
   if (TC.tap === 'draw') { if (!r) return; const P = TC.draw || (TC.draw = []), mx = (TC.drawKind || 'trench') === 'trench' ? 400 : 300; if (P.length && tacDrawLen() + Math.hypot(x - P[P.length - 1].x, y - P[P.length - 1].y) > mx) { toast(`Il tracciato arriva al massimo a ${mx} m`, 'bad', 1800); return; } P.push({ x, y }); tacDrawUpdate(); click(1500, 0.02, 0.1); TC.barKey = ''; tacBar(); return; }
+  if (TC.tap === 'bridge') { if (!r) return; const u = [...TC.sel].find((q) => q.alive && q.d.bridger), e = u ? TG.orderBridge(S2, u, x, y) : 'Seleziona il mezzo dei pontieri'; if (e) toast(e, 'bad', 3600); else { u.manT = S2.t; tacFeed(`I pontieri vanno alla riva: ponte di ${Math.round(u.job.L)} m, ${Math.round(u.job.need)} secondi di lavoro`, 'good', 5); } TC.tap = 'order'; TC.barKey = ''; tacBar(); return; }
   if (TC.tap === 'bunker' || TC.tap === 'clear' || TC.tap === 'sweep') { if (!r) return; const sel = [...TC.sel].filter((u) => u.alive); const u = sel.find((q) => (TC.tap === 'bunker' ? q.d.digger : TC.tap === 'sweep' ? q.d.mcl : q.d.clr)); const e = u ? (TC.tap === 'bunker' ? TG.orderBunker(S2, u, x, y) : TC.tap === 'sweep' ? TG.orderSweep(S2, u, x, y) : TG.orderClear(S2, u, x, y)) : 'Seleziona il mezzo del genio'; if (e) toast(e, 'bad'); else { u.manT = S2.t; tacFeed(TC.tap === 'bunker' ? 'L’escavatore va a costruire il bunker (50 s di lavoro)' : TC.tap === 'sweep' ? 'Lo sminatore va a bonificare: 75 metri attorno al punto' : 'Il genio va a sgomberare', 'good', 3); } TC.tap = 'order'; return; }
   if (TC.tap === 'strike' || TC.tap === 'fire' || TC.tap === 'smoke') { if (r) tacFireAt(x, y); return; }
   const hit = tacPick(px, py);
@@ -4845,6 +4871,55 @@ function tacMenWatch() { // soldati caduti senza che li abbia tolti la simulazio
   for (const V of TC.views.values()) { if (!V.men) continue; for (const P of V.men) if (P.st === 4 && !P.tacCounted) { P.tacCounted = true; if (!P.tacViewKill && V.u.alive) TG.hurtExt(TC.S, V.u, 1, 20, TC.scope ? TC.scope.u : null); } }
 }
 
+// ---------- ponti militari ----------
+// Un ponte galleggiante a elementi (due scafi e la carreggiata d'acciaio), oppure una passerella d'assalto posata sul vuoto di un ponte rotto.
+// Prende forma un elemento dopo l'altro mentre i pontieri lavorano; finito, è un ponte come gli altri: ci si passa sopra, lo si può abbattere.
+let MILMAT = null;
+const MILGEO = new Map();
+function tacMilBay(len, wid, float) { // one element of the bridge: three meshes (hull, fittings, roadway), the same shapes for every element of that length
+  if (!MILMAT) MILMAT = [stdMat(0x4a5238, 0.8), stdMat(0x2e3226, 0.75), stdMat(0x6a7058, 0.6)];
+  const key = len.toFixed(2) + '|' + wid + '|' + (float ? 1 : 0); let G3 = MILGEO.get(key);
+  if (!G3) { const parts = [[], [], []], add = (w, h, d, m, x, y, z, rx = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z); parts[m].push(g); };
+    if (float) for (const sd of [-1, 1]) { add(len * 0.96, 0.95, 2.7, 0, 0, -0.5, sd * (wid / 2 + 0.55)); add(len * 0.96, 0.7, 1.3, 0, 0, -0.42, sd * (wid / 2 + 2.4), -sd * 0.32); }
+    else for (const sd of [-1, 1]) add(len, 0.7, 0.35, 1, 0, -0.4, sd * (wid / 2 - 0.5));
+    add(len, 0.14, wid, 2, 0, -0.07, 0); for (const sd of [-1, 1]) add(len, 0.22, 0.16, 1, 0, 0.1, sd * (wid / 2 - 0.08));
+    for (let x = -len / 2 + 0.4; x < len / 2; x += 0.8) add(0.07, 0.03, wid - 0.5, 1, x, 0.015, 0);
+    G3 = parts.map((L) => { if (!L.length) return null; let nv = 0, ni = 0; for (const g of L) { nv += g.attributes.position.count; ni += g.index.count; } const P = new Float32Array(nv * 3), Nn = new Float32Array(nv * 3), I = new Uint32Array(ni); let vo = 0, io = 0;
+      for (const g of L) { P.set(g.attributes.position.array, vo * 3); Nn.set(g.attributes.normal.array, vo * 3); for (let k = 0; k < g.index.count; k++) I[io + k] = g.index.array[k] + vo; vo += g.attributes.position.count; io += g.index.count; g.dispose(); }
+      const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.BufferAttribute(P, 3)); m.setAttribute('normal', new THREE.BufferAttribute(Nn, 3)); m.setIndex(new THREE.BufferAttribute(I, 1)); return m; });
+    MILGEO.set(key, G3); }
+  const g = new THREE.Group(); G3.forEach((geo, m) => { if (!geo) return; const q = new THREE.Mesh(geo, MILMAT[m]); q.castShadow = true; q.receiveShadow = true; g.add(q); });
+  return g;
+}
+function tacMilStart(wk) {
+  if (wk.vis) return; const M = TC.M, a = M.toWorld(wk.ax, wk.ay), b = M.toWorld(wk.bx, wk.by), ex = 4, L = Math.hypot(b.x - a.x, b.z - a.z) + 2 * ex, dx = (b.x - a.x) / (L - 2 * ex), dz = (b.z - a.z) / (L - 2 * ex), over = wk.over && wk.over.ref;
+  const n = wk.n || (over ? 1 : Math.max(2, Math.round(L / 6.8))), sl = L / n, cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2, deckY = over ? over.deckY + (over.top || 0) + 0.06 : (W.waterY || 0) + 0.8, wid = 4.4;
+  const rec = { x: cx, z: cz, dx, dz, L, n, sl, ov: 0, w: 4, zs: 1, hw: wid / 2 + (over ? 0.2 : 2.6), dw: wid / 2, deckY, style: over ? 4 : 3, top: 0, g: 0, ramp: 0, r2: (L / 2 + 30) ** 2, spans: [], mil: true, side: wk.side, hp: over ? 260 : 170 };
+  const grp = new THREE.Group(); grp.position.set(cx, deckY, cz); grp.rotation.y = Math.atan2(-dz, dx); W.group.add(grp); const bays = [];
+  for (let i = 0; i < n; i++) { const bay = tacMilBay(sl + 0.04, wid, !over); bay.position.x = -L / 2 + sl * (i + 0.5); bay.visible = false; grp.add(bay); bays.push(bay); rec.spans.push({ p: { st: 0, hp: rec.hp } }); }
+  wk.vis = { grp, bays, rec, shown: 0 }; (TC.milW || (TC.milW = [])).push(wk);
+}
+function tacMilDone(wk, sb) {
+  if (!wk.vis) tacMilStart(wk); const v = wk.vis; for (const b of v.bays) b.visible = true; v.shown = v.bays.length; v.sb = sb; if (sb) sb.ref = v.rec;
+  W.bridges.push(v.rec); (TC.mil || (TC.mil = [])).push(v); TC.milW = (TC.milW || []).filter((q) => q !== wk);
+}
+function tacMilDrop(wk) { const v = wk.vis; if (!v) return; W.group.remove(v.grp); wk.vis = null; TC.milW = (TC.milW || []).filter((q) => q !== wk); }
+// the elements go into the water one after another while the work goes on
+function tacMilTick() { for (const wk of TC.milW || []) { const v = wk.vis; if (!v || wk.done) continue; const k = Math.min(v.bays.length, Math.floor(wk.prog / wk.need * (v.bays.length + 0.5))); while (v.shown < k) { const b = v.bays[v.shown++]; b.visible = true; if (tVis2(v.rec.x, v.rec.z)) { const p = new V3(v.rec.x + v.rec.dx * b.position.x, (W.waterY || 0) + 0.2, v.rec.z + v.rec.dz * b.position.x); if (v.rec.style === 3) WORLD.FX.splash(p, 0.8); } } } }
+const tVis2 = (x, z) => camera.position.distanceToSquared(_v.set(x, 0, z)) < 1500 * 1500;
+// a heavy shell or a bomb close to a military bridge breaks the element it falls by: the bridge is cut there
+function tacMilHit(p, r) {
+  for (const v of TC.mil) { const b = v.rec, rx = p.x - b.x, rz = p.z - b.z, t = rx * b.dx + rz * b.dz, sd = Math.abs(rz * b.dx - rx * b.dz), reach = Math.max(3, r * 0.22); if (Math.abs(t) > b.L / 2 + reach || sd > b.hw + reach) continue;
+    const i = clamp(Math.floor((t + b.L / 2) / b.sl), 0, b.n - 1), sp = b.spans[i]; if (sp.p.st >= 2) continue; if (r < 18) continue; sp.p.hp -= r * (r >= 36 ? 2.6 : 1.1) * clamp(1.3 - sd / (b.hw + reach), 0.3, 1); // nothing light breaks it: half a dozen medium shells on the same element, or a couple of heavy ones
+    if (sp.p.hp <= 0) { sp.p.st = 3; const bay = v.bays[i]; bay.visible = false; const q = new V3(b.x + b.dx * bay.position.x, b.deckY, b.z + b.dz * bay.position.x);
+      for (let k = 0; k < 10; k++) { rdir(_v); WORLD.spawnDebris(new V3(q.x + _v.x * 2, q.y + 0.3, q.z + _v.z * 2), new V3(rr(0.4, 1.6), rr(0.1, 0.3), rr(0.4, 1.4)), new V3(_v.x * rr(3, 10), rr(4, 11), _v.z * rr(3, 10)), new V3(rr(-6, 6), rr(-6, 6), rr(-6, 6)), new THREE.Color(0x4a5238), {}); } } }
+}
+// I ponti: quando una campata va giù sotto i colpi, la battaglia lo viene a sapere — di lì non si passa più, e chi c'era sopra cade.
+function tacBridges(dt) {
+  const BR = W.bridges; if (!BR || !BR.length || !TC.S || TC.S.phase !== 'battle') return; TC.brT = (TC.brT || 0) + dt; if (TC.brT < 0.4) return; TC.brT = 0;
+  for (const b of BR) for (let i = 0; i < b.spans.length; i++) { const sp = b.spans[i]; if (sp.cut || !sp.p || sp.p.st < 2) continue; sp.cut = true; TG.cutBridge(TC.S, b, i); if (b.mil) continue;
+    const t0 = -b.L / 2 + i * b.sl - 0.3, t1 = t0 + b.sl + 0.6; dropRoad((x, z) => { const rx = x - b.x, rz = z - b.z, t = rx * b.dx + rz * b.dz; return t > t0 && t < t1 && Math.abs(rz * b.dx - rx * b.dz) < b.hw + 1; }); }
+}
 // ---------- ogni fotogramma ----------
 function tacUpdate(dt) {
   if (!TC || !TC.S || S.paused || TC.over && TC.S.phase !== 'over') return; const S2 = TC.S;
@@ -4852,7 +4927,7 @@ function tacUpdate(dt) {
   if (S2.phase === 'battle' && !TC.pause) { if (TC.speed < 1) { const h = dt * TC.speed; TC.ai.think(h); TG.step(S2, h); } else for (let i = 0; i < TC.speed; i++) { TC.ai.think(dt); TG.step(S2, dt); } }
   for (const u of S2.units) tacView(u);
   for (const [id, V] of TC.views) { if (!V.u.alive && !S2.units.includes(V.u)) { if (!V.bye) { V.bye = true; continue; } /* un fotogramma dopo: prima tacEvents deve trovare la pedina per farla esplodere */ if (V.kind === 'inf') { for (const P of V.men) if (P.st !== 4) { P.tacViewKill = true; LIFE_M.kill(P); } } if (V.kind === 'air' && V.air && V.u.gone) V.air.st = 'gone'; if (V.truck) tacViewRemove({ truck: V.truck }); TC.views.delete(id); continue; } tacSyncUnit(V, dt); }
-  tacShots(dt); tacFx(); tacEvents(); tacWrecks(dt); tacTracksFlush(); tacMenWatch(); tacTrUniforms(); tacTrVis(); tacLeaving(dt);
+  tacBridges(dt); if (TC.milW && TC.milW.length) tacMilTick(); tacShots(dt); tacFx(); tacEvents(); tacWrecks(dt); tacTracksFlush(); tacMenWatch(); tacTrUniforms(); tacTrVis(); tacLeaving(dt);
   for (const u of S2.units) if (u.alive && u.d.digger && u.job && u.mv && u.job.ph === 'dig' && tVis(u) && rnd() < 0.3) { const q = tW(u.x, u.y); SMK.spawn({ x: q.x + rr(-3, 3), y: q.y + 1, z: q.z + rr(-3, 3), vx: rr(-1, 1), vy: rr(0.5, 1.5), vz: rr(-1, 1), life: rr(3, 6), s0: 1.5, s1: rr(5, 8), c0: [0.5, 0.42, 0.32, 0.55], c1: [0.55, 0.48, 0.4, 0], tile: ri(0, 1) }); }
   if (TC.scope) { const sc = TC.scope; if (!sc.u.alive) { if (!sc.dead) toast('La pedina è stata distrutta', 'bad'); sc.dead = (sc.dead || 0) + dt + 1e-6; if (sc.arty || S.zoom || sc.dead > 3.5) tacScopeExit(); } // in terza persona si resta un momento a guardare
     else { tacScopeCam(); const u = sc.u; sc.keys.forEach((k, i) => { const w = u.d.w[i]; if (!w || !w.ammo || S.arsenal[k] === undefined) return; if (sc.last && u.ammo[i] > sc.last[i] + 0.5) { S.arsenal[k] = Math.min(w.ammo, S.arsenal[k] + u.ammo[i] - sc.last[i]); renderWeapons(); } u.ammo[i] = Math.max(0, Math.min(w.ammo, S.arsenal[k])); if (sc.last) sc.last[i] = u.ammo[i]; }); } } // i rifornimenti arrivano anche a chi è alla guida

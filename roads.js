@@ -1,6 +1,6 @@
 // roads.js — real road surfaces laid over the terrain: asphalt with wear, patches and tyre tracks, lane markings,
 // kerbs and pavements in town; country roads without markings. Follows every curve of the street network.
-import { THREE, V3, W, tex } from './engine.js';
+import { THREE, V3, W, tex, SETTLE } from './engine.js';
 
 // A smooth curve through the points of a street (a point every few metres), with the distance run so far at each point.
 function centreline(pts, step) {
@@ -44,17 +44,18 @@ export function buildRoads(group, streets) {
   for (let si = 0; si < streets.length; si++) {
     const st = streets[si], pts = CL[si]; if (pts.length < 2) continue;
     // break the ribbon where it would dip into water (bridges keep their own decks)
-    const runs = []; let cur = []; for (const p of pts) { if (W.hasWater && W.H(p[0], p[1]) < 0.6) { if (cur.length > 1) runs.push(cur); cur = []; } else cur.push(p); } if (cur.length > 1) runs.push(cur);
+    const runs = []; let cur = []; for (const p of pts) { const dk = W.onDeck && W.onDeck(p[0], p[1]); if (dk ? st.dirt || st.surf : W.hasWater && (W.Hbed || W.H)(p[0], p[1]) < 0.6) { if (cur.length > 1) runs.push(cur); cur = []; } else cur.push(p); } /* over a bridge the road runs on, on the deck; a dirt track stops at the deck and takes up again beyond it */ if (cur.length > 1) runs.push(cur);
     for (const run of runs) strip(run, st, pts[pts.length - 1][2], JN[si]);
   }
   function strip(pts, st, tot, jn) {
-    const SURF = { gravel: 4, pave: 5, soil: 6, lawn: 7, cobble: 8, earth: 9 }, side = st.surf ? 0 : st.walk !== false && st.w >= 10 ? 1 : st.dirt ? 0 : 2, kind = st.surf ? SURF[st.surf] || 4 : st.main ? 1 : st.dirt ? 2 : st.w < 9 ? 3 : 0;
+    const SURF = { gravel: 4, pave: 5, soil: 6, lawn: 7, cobble: 8, earth: 9, park: 10 }, side = st.surf ? 0 : st.walk !== false && st.w >= 10 ? 1 : st.dirt ? 0 : 2, kind = st.surf ? SURF[st.surf] || 4 : st.main ? 1 : st.dirt ? 2 : st.w < 9 ? 3 : 0;
     const wd = st.w + (side === 2 ? 1.4 : 0), hw = wd / 2; // a road with no pavement has a verge of gravel and trodden earth either side
     for (let i = 0; i < pts.length; i++) {
       const [x, z, s] = pts[i], p0 = pts[Math.max(0, i - 1)], p1 = pts[Math.min(pts.length - 1, i + 1)];
       let dx = p1[0] - p0[0], dz = p1[1] - p0[1]; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
       const nx = -dz, nz = dx; let sL = -1e6, hL = 0, sR = -1e6, hR = 0; for (const q of jn) { if (q.L && Math.abs(q.s - s) < Math.abs(sL - s)) { sL = q.s; hL = q.hw; } if (q.R && Math.abs(q.s - s) < Math.abs(sR - s)) { sR = q.s; hR = q.hw; } }
-      for (const sg of [-1, 1]) { const px = x + nx * hw * sg, pz = z + nz * hw * sg, y = Math.max(W.H(px, pz), W.H(x, z) - 0.6) + 0.1 + (st.main ? 0.03 : 0); P.push(px, y, pz); U.push(sg, s); A.push(wd, kind, side, tot); JA.push(sL, hL, sR, hR); }
+      const dk = side === 2 ? (W.onDeck && W.onDeck(x, z) ? 3 : SETTLE.at(x, z) > 0.6 ? 1 : 2) : side; // on a bridge kerb to kerb; between the houses a country road has its pavements // on a bridge the carriageway runs kerb to kerb: no verge of gravel there
+      for (const sg of [-1, 1]) { const px = x + nx * hw * sg, pz = z + nz * hw * sg, y = Math.max(W.H(px, pz), W.H(x, z) - 0.6) + 0.1 + (st.main ? 0.03 : 0); P.push(px, y, pz); U.push(sg, s); A.push(wd, kind, dk, tot); JA.push(sL, hL, sR, hR); }
       if (i) { I.push(v - 2, v - 1, v, v - 1, v + 1, v); }
       v += 2;
     }
@@ -74,7 +75,7 @@ export function buildRoads(group, streets) {
     sh.fragmentShader = 'uniform sampler2D tDet; varying vec4 vRoad; flat in vec4 vJct; varying vec2 vRUv; varying vec3 vRW;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
       float w = vRoad.x, kind = vRoad.y, side = vRoad.z, tot = vRoad.w; float across = vRUv.x * w * 0.5, along = vRUv.y, aw = abs(across);
       float n1 = texture2D(tDet, vRW.xz / 7.0).r, n2 = texture2D(tDet, vRW.xz / 31.0).g, n3 = texture2D(tDet, vRW.xz / 1.3).b;
-      float shW = side > 1.5 ? 0.7 : 0.0, walkW = side > 0.5 && side < 1.5 ? min(2.6, w * 0.18) : 0.0, road = w * 0.5 - walkW - shW;
+      float shW = side > 1.5 && side < 2.5 ? 0.7 : 0.0, walkW = side > 0.5 && side < 1.5 ? min(2.6, w * 0.18) : 0.0, road = w * 0.5 - walkW - shW;
       // junctions: metres from the mouth of the road that joins on the left, on the right (negative inside it), and how wide that road is
       float gL = abs(along - vJct.x) - abs(vJct.y), gR = abs(along - vJct.z) - abs(vJct.w), gS = across < 0.0 ? gL : gR, gM = min(gL, gR), hM = gL < gR ? vJct.y : vJct.w, jbox = 1.0 - smoothstep(-0.5, 2.5, gM); // hM below zero: the road that joins is unpaved
       vec3 asph = mix(vec3(0.16, 0.16, 0.155), vec3(0.24, 0.235, 0.225), n2) * (0.82 + 0.3 * n3);
@@ -98,8 +99,11 @@ export function buildRoads(group, streets) {
         else if (kind < 6.5) { float rows = 0.5 + 0.5 * sin(across * 6.2832 / 0.75); asph = mix(vec3(0.19, 0.14, 0.09), vec3(0.3, 0.23, 0.16), rows) * (0.8 + 0.4 * n3); float gr = step(0.6, rows) * step(0.3, fract(along / 0.5 + n1 * 2.0)); asph = mix(asph, vec3(0.13, 0.3, 0.07) * (0.7 + 0.7 * n3), gr * 0.8); }
         else if (kind < 7.5) { float str = step(0.5, fract(across / 1.2)); asph = mix(vec3(0.15, 0.225, 0.075), vec3(0.165, 0.245, 0.082), str) * (0.8 + 0.4 * n3) * (0.88 + 0.24 * n1); }
         else if (kind < 8.5) { vec2 q = vRW.xz / 0.24; q.x += 0.5 * floor(q.y); float j = smoothstep(0.0, 0.2, min(min(fract(q.x), 1.0 - fract(q.x)), min(fract(q.y), 1.0 - fract(q.y)))); asph = mix(vec3(0.34, 0.32, 0.3), vec3(0.5, 0.48, 0.44), fract(sin(dot(floor(q), vec2(12.9898, 78.233))) * 43758.5453)) * (0.55 + 0.45 * j); }
-        else asph = mix(vec3(0.34, 0.27, 0.19), vec3(0.42, 0.34, 0.24), n1) * (0.85 + 0.3 * n3);
-        if (kind < 4.5 || kind > 5.5 && kind < 7.5 || kind > 8.5) { float e = min(road - aw, min(along, tot - along)); if (e < min(0.7, road * 0.45) * (0.7 * n3 + 0.3 * n1)) discard; } } // soft ground has a ragged edge; paving is cut square
+        else if (kind < 9.5) asph = mix(vec3(0.34, 0.27, 0.19), vec3(0.42, 0.34, 0.24), n1) * (0.85 + 0.3 * n3);
+        else { // a car park: asphalt, the bays marked in white — a row against each edge when there is room for two and the way between them
+          float two = step(13.0, w), depth = mix(road * 2.0, 5.2, two), inBay = step(road - depth, aw), ln = smoothstep(0.075, 0.04, abs(fract(along / 2.6 + 0.5) - 0.5) * 2.6) * inBay + two * smoothstep(0.075, 0.04, abs(aw - (road - 5.2)));
+          asph = mix(asph, vec3(0.8, 0.79, 0.74) * (0.55 + 0.45 * n3), min(ln, 1.0) * step(0.18, n1) * 0.9); asph *= 1.0 - 0.1 * smoothstep(0.55, 0.8, n2) * inBay; } // an oil stain here and there
+        if (kind < 4.5 || kind > 5.5 && kind < 7.5 || kind > 8.5 && kind < 9.5) { float e = min(road - aw, min(along, tot - along)); if (e < min(0.7, road * 0.45) * (0.7 * n3 + 0.3 * n1)) discard; } } // soft ground has a ragged edge; paving is cut square
       if (dirt > 0.5 && surf < 0.5) { float e = road - aw; if (e < (w < 5.0 ? 0.45 : 0.7) * n3 - 0.05 && gS > 0.3) discard; } // a track wears a ragged edge into the grass
       vec3 col = asph;
       { float eD = min(along, tot - along); if (surf < 0.5 && eD < 3.5 && !(gM < 2.0 && hM > 0.0) && eD < 3.5 * (0.2 + 0.8 * n1) * (0.55 + 0.45 * n3)) discard; } // a road that just stops, or runs on as a track, frays out: it is not cut with a ruler
@@ -122,6 +126,11 @@ export function buildRoads(group, streets) {
       diffuseColor.rgb *= col;`);
   };
   m.customProgramCacheKey = () => 'roads';
-  const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.renderOrder = 1; group.add(mesh);
+  const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.renderOrder = 1; group.add(mesh); ROADS = mesh;
   return mesh;
 }
+let ROADS = null;
+// A stretch of road that is no longer there (the span under it has fallen): its surface goes down with it.
+export function dropRoad(inside) { const m = ROADS; if (!m || !m.parent) return 0; const P = m.geometry.attributes.position, a = P.array; let n = 0;
+  for (let i = 0; i < a.length; i += 3) if (a[i + 1] > -90 && inside(a[i], a[i + 2])) { a[i + 1] = -120; n++; }
+  if (n) { P.needsUpdate = true; m.geometry.computeBoundingSphere(); } return n; }
